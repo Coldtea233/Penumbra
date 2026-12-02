@@ -1,8 +1,8 @@
 param(
     [string]$Toolchain=$env:LLVM_MINGW_ROOT,
-    [string]$PublishDirectory=(Join-Path $PSScriptRoot '..\dist\Penumbra-v1.10.0'),
-    [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\dist\release-v1.10.0'),
-    [string]$InstallerVersion='1.10.0'
+    [string]$PublishDirectory=(Join-Path $PSScriptRoot '..\dist\Penumbra-v1.11.0'),
+    [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\dist\release-v1.11.0'),
+    [string]$InstallerVersion='1.11.0'
 )
 $ErrorActionPreference='Stop'
 if(!$Toolchain){throw 'Pass -Toolchain with the llvm-mingw x64 directory.'}

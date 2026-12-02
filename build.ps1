@@ -1,4 +1,4 @@
-param([string]$Toolchain = $env:LLVM_MINGW_ROOT, [string]$Configuration = 'Release', [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist\Penumbra-v1.10.0'), [switch]$NoRestore, [switch]$SkipStartupCheck, [switch]$Store)
+param([string]$Toolchain = $env:LLVM_MINGW_ROOT, [string]$Configuration = 'Release', [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist\Penumbra-v1.11.0'), [switch]$NoRestore, [switch]$SkipStartupCheck, [switch]$Store)
 $ErrorActionPreference = 'Stop'
 if (-not $Toolchain) { throw '请通过 -Toolchain 指定 llvm-mingw 工具链目录，或设置 LLVM_MINGW_ROOT。' }
 $Toolchain = (Resolve-Path -LiteralPath $Toolchain).Path
@@ -66,4 +66,5 @@ Copy-Item (Join-Path $projectRoot 'README.md') $dist
 Copy-Item (Join-Path $projectRoot 'TEST-REPORT.md') $docsDirectory
 Copy-Item (Join-Path $projectRoot 'RELEASE-NOTES.md') $docsDirectory
 Copy-Item (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.txt') $docsDirectory
+Copy-Item (Join-Path $projectRoot 'LICENSE') $docsDirectory
 Write-Host "构建完成：$dist"

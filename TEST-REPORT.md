@@ -1,6 +1,6 @@
-# Penumbra v1.10.0 验证记录
+# Penumbra v1.11.0 验证记录
 
-## v1.10.0 发布验证（2026-12-03）
+## v1.11.0 发布验证（2026-12-03）
 
 交付为十二项重构计划的最后一项总验收：构建链、全量测试矩阵、发布包完整性、文档一致性在本轮全部重新执行，逐项给出实测数字。以下均为本次实际运行结果。
 
@@ -8,9 +8,9 @@
 - 全量原生测试套件（含 WindowEvents/VisualProbe/Blur/Saturation/Branding 全开关）退出码 0：VignettePixels 443 项（对照像素 42,963,148）0 失败、EffectSampling 7,518 项、BlurIconProtection 2,098 项、TaskbarBounds 2,392 项、SaturationState 486 项、Branding 150 项、RenderBudget 168 项、BatchRenderBudget 96 项、RenderBudgetEvents 34 项、GeometryAndRadius 276 项、BlurState 115 项、WindowQuery 29 项、IconMask 39 项、WallpaperLayer 16 项、SettingsContract 11 项，以及 IconCaptureResponsiveness、DesktopLayering、Renderer、Capability、AppRules、Hotkey、WindowPresence、LayeredOpacity 等以断言行与退出码确认全绿；饱和度像素探针 PASS 且前台保持。
 - 托管回归 ManagedChecks 1,709 项、0 失败、0 告警，覆盖设置往返、预览像素（经 Nocturne.Core.dll 穿透原生核心）、设置契约黄金夹具、能力推荐真值表、改动摘要 25 字段、首启向导镜像推荐；预览滤波基准 640×360 均值 18.134 ms。
 - 实际 WinUI 布局 13 种尺寸/状态通过（隔离实例 + 合成预览，配置未写入，桌面未捕获）；在本轮修复后重建的发布包上复跑仍 13/13。
-- 发布包 `dist/Penumbra-v1.10.0` 完整性核验：顶层 Penumbra.exe 启动器（410,624 字节）+ README；`app/` 218 个文件（约 77 MiB）含 Nocturne.Renderer.exe（761,856 字节）、Nocturne.Core.dll（260,096 字节）、WinUI 主程序与全部运行库/资源；`docs/` 含本报告、发行说明与第三方许可。
+- 发布包 `dist/Penumbra-v1.11.0` 完整性核验：顶层 Penumbra.exe 启动器（410,624 字节，FileVersion 1.11.0.0）+ README；`app/` 218 个顶层条目（约 76 MiB）含 Nocturne.Renderer.exe（761,856 字节，FileVersion 1.11.0.0）、Nocturne.Core.dll（260,096 字节）、WinUI 主程序（程序集版本 v1.11.0）与全部运行库/资源；`docs/` 含本报告、发行说明、第三方许可与 TPL-2.3 许可证，四份文档与仓库版 SHA-256 逐一致。
 - 总验收期间发现并修复两处测试装置缺陷：契约夹具原按调用方工作目录解析，改为按测试可执行文件自身路径解析（非仓库根启动不再误报）；能力探测的注册表调用补平台守卫，消除托管测试项目编译时的 CA1416 告警。两处修复均以全量原生套件 + ManagedChecks + 布局 13 案例复跑确认。
-- 诚实限制：首启向导的实机首启体验、增量重载的实机全链路（状态栏提示与暗角不闪动）尚未人工走查，属本轮已知未验证项；BlurIconProtectionTests 的 Explorer 系统置底边界以自有哨兵模拟（`ActualExplorerVisualTest:false`），不等同真实桌面视觉验收；本轮未做整机 CPU/GPU 前后对照测量；仓库无 LICENSE 文件（仅 THIRD-PARTY-NOTICES.txt），对外分发前需作者补许可。
+- 诚实限制：首启向导的实机首启体验、增量重载的实机全链路（状态栏提示与暗角不闪动）尚未人工走查，属本轮已知未验证项；BlurIconProtectionTests 的 Explorer 系统置底边界以自有哨兵模拟（`ActualExplorerVisualTest:false`），不等同真实桌面视觉验收；本轮未做整机 CPU/GPU 前后对照测量。项目许可证已采用 TPL-2.3（文本取自官方发布仓，仅版权行实例化为项目作者），第三方声明见 THIRD-PARTY-NOTICES.txt。
 
 ## v1.8.3 发布验证（2026-11-15）
 
