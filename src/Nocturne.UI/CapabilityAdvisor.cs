@@ -127,6 +127,7 @@ internal static class CapabilityAdvisor
             && (highContrast.Flags & 1) != 0) return false; // HCF_HIGHCONTRASTON
         try
         {
+            if (!OperatingSystem.IsWindows()) return true; // 平台守卫：分析器据此确认 Registry 仅在 Windows 调用。
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
             return key?.GetValue("EnableTransparency") is not int value || value != 0;
