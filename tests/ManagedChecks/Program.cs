@@ -259,5 +259,33 @@ if (args.Contains("regenerate-contract"))
     Console.WriteLine("{\"SettingsContractFixture\":\"regenerated\"}");
 }
 Check(File.ReadAllText(fixturePath).Replace("\r", "") == serialized, "settings contract fixture matches C# serialization");
+// 首启推荐档：与原生 capabilities::Recommend 逐项镜像（CapabilityTests.cpp 锁原生侧）。
+Check(CapabilityAdvisor.Recommend(new(false, false, 1, 60, 4000000, false)) == PerformanceTier.Quiet, "no composition recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, false, 1, 60, 4000000, false)) == PerformanceTier.Quiet, "transparency off recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 3, 60, 4000000, false)) == PerformanceTier.Quiet, "three monitors recommend quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 24, 4000000, false)) == PerformanceTier.Quiet, "low refresh recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 4000000, false)) == PerformanceTier.Quality, "single small screen recommends quality");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 120, 3000000, false)) == PerformanceTier.Quality, "high refresh small screen recommends quality");
+Check(CapabilityAdvisor.Recommend(new(true, true, 2, 60, 4000000, false)) == PerformanceTier.Balanced, "two monitors recommend balanced");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 8000000, false)) == PerformanceTier.Balanced, "large screen recommends balanced");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 4000000, true)) == PerformanceTier.Balanced, "mixed dpi recommends balanced");
+Check(CapabilityAdvisor.Reasons(new(true, true, 1, 60, 4000000, false)).Count == 1, "quality tier states its reason");
+Check(CapabilityAdvisor.Reasons(new(false, false, 3, 24, 4000000, false)).Count == 1, "quiet tier states its reason");
+// 修改向导：默认参数零偏差；全部偏差逐项列出，一项都不能少。
+Check(SettingsDiff.Describe(new Settings()).Count == 0, "defaults produce no change lines");
+var everything = new Settings
+{
+    Opacity = .5, Radius = .4, Feather = .8, Shape = 1.2, CenterX = .4, CenterY = .6,
+    Tint = 1, PrimaryOnly = true, DarkenIcons = true, FocusOnly = true,
+    BlurEnabled = true, BlurRadius = 20, SaturationEnabled = true, Saturation = 60,
+    VignetteSpeed = VignetteAnimationSpeed.Elegant, Curve = VignetteCurve.Cosine,
+    TintColor = "#112233", Tier = PerformanceTier.Quiet,
+    RuleMode = AppRuleMode.Whitelist, RuleApps = "code", HotkeyPause = "Ctrl+Alt+P",
+    BlurRenderRate = DesktopBlurRate.Hz60, AnimationDurations = new(400, 700, 1100)
+};
+var described = SettingsDiff.Describe(everything);
+Check(described.Count == 25, $"every deviation is listed (got {described.Count})");
+Check(described.All(line => line.Contains('→')), "each change line shows before and after");
+Check(SettingsDiff.Describe(everything with { Opacity = .68 }).Count == 24, "matching a default removes its line");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

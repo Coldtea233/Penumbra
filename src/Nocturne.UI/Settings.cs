@@ -21,7 +21,8 @@ internal sealed record Settings(double Opacity = 0.68, double Radius = 0.48, dou
     VignetteAnimationSpeed VignetteSpeed = VignetteAnimationSpeed.Balanced,
     VignetteCurve Curve = VignetteCurve.SmoothStep, string? TintColor = null,
     PerformanceTier Tier = PerformanceTier.Auto,
-    AppRuleMode RuleMode = AppRuleMode.Off, string RuleApps = "", string HotkeyPause = "")
+    AppRuleMode RuleMode = AppRuleMode.Off, string RuleApps = "", string HotkeyPause = "",
+    bool FirstRun = true)
 {
     public VignetteAnimationDurations AnimationDurations { get; init; } = VignetteAnimationDurations.Defaults;
     public static readonly string[] CurveNames = ["平滑", "线性", "余弦", "高斯", "指数"];
@@ -87,7 +88,8 @@ internal sealed record Settings(double Opacity = 0.68, double Radius = 0.48, dou
             (VignetteCurve)(int)Number("vignetteCurve", (int)VignetteCurve.SmoothStep, 0, 4), Color("tintColor"),
             (PerformanceTier)tier,
             (AppRuleMode)ruleMode, NormalizeApps(d.TryGetValue("ruleApps", out var ruleApps) ? ruleApps : ""),
-            d.TryGetValue("hotkeyPause", out var hotkey) ? hotkey.Trim() : "")
+            d.TryGetValue("hotkeyPause", out var hotkey) ? hotkey.Trim() : "",
+            !(d.TryGetValue("firstRun", out var firstRun) && firstRun.Trim() == "0"))
         {
             BlurRenderRate = rate switch
             {
@@ -115,6 +117,7 @@ internal sealed record Settings(double Opacity = 0.68, double Radius = 0.48, dou
         content += FormattableString.Invariant($"vignetteCurve={(int)Curve}\ntintColor={TintColor ?? string.Empty}\n");
         content += FormattableString.Invariant($"performanceTier={(int)Tier}\n");
         content += FormattableString.Invariant($"ruleMode={(int)RuleMode}\nruleApps={NormalizeApps(RuleApps)}\nhotkeyPause={HotkeyPause.Trim()}\n");
+        content += FormattableString.Invariant($"firstRun={(FirstRun ? 1 : 0)}\n");
         return content + FormattableString.Invariant($"blurRenderRate={(int)BlurRenderRate}\n");
     }
 }

@@ -155,6 +155,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateBlurControls();
         UpdateSaturationControls();
+        if (!StartupCheck.Isolated && Settings.Load().FirstRun) _ = ShowWelcomeWizardAsync();
         StartupCheck.Stage("MainWindow constructor completed");
     }
     internal bool CloseForReplacement()
@@ -756,6 +757,48 @@ public sealed partial class MainWindow : Window
         }
         finally { ApplyResponsiveLayout(originalWide); }
     }
+    private static string ChangeSummary(Settings settings)
+    {
+        var changes = SettingsDiff.Describe(settings);
+        return changes.Count == 0 ? "与默认参数一致"
+            : $"相对默认改动 {changes.Count} 项：" + string.Join("；", changes);
+    }
+    private async Task ShowWelcomeWizardAsync()
+    {
+        // 首启向导：ContentDialog 浮层，不改动锚定布局测试的可视树。
+        try
+        {
+            var survey = await Task.Run(CapabilityAdvisor.Detect);
+            if (windowClosed) return;
+            var recommended = CapabilityAdvisor.Recommend(survey);
+            var reasons = CapabilityAdvisor.Reasons(survey);
+            var list = string.Join("\n", reasons.Select(reason => "· " + reason));
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "欢迎来到 Penumbra",
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 320,
+                    Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = "按当前设备探测结果，推荐性能档：" + TierCombo.Items.OfType<ComboBoxItem>()
+                            .ElementAt((int)recommended + 1).Content + $"\n\n{list}\n\n" +
+                            "「采用推荐」将写入性能档；所有参数都可以在下方随时调整，应用前会逐项列出改动。"
+                    }
+                },
+                PrimaryButtonText = "采用推荐",
+                CloseButtonText = "稍后自行调整",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            var result = await dialog.ShowAsync();
+            if (windowClosed || result != ContentDialogResult.Primary) return;
+            TierCombo.SelectedIndex = (int)recommended + 1;
+            StatusText.Text = "已采用推荐性能档 · 点击「应用到桌面」生效";
+        }
+        catch (Exception) { /* 向导失败不打断主流程；参数区功能照常可用 */ }
+    }
     private async Task CapturePreviewCoreAsync()
     {
         _ = RefreshWallpaperStatusAsync();
@@ -945,13 +988,15 @@ public sealed partial class MainWindow : Window
             try { await CapturePreviewCoreAsync(); }
             catch (Exception ex) { previewError = ex.Message; }
             s = ReadControls();
+            s = s with { FirstRun = false };
             s.Save();
             if (StartupToggle.IsEnabled)
                 PresentStartupStatus(await AppDistribution.SetStartupAsync(StartupToggle.IsOn, RendererClient.ExePath));
             if (RendererClient.IsControllerRunning() && await RendererClient.ReloadAsync(TimeSpan.FromSeconds(12)))
             {
                 DrawPreview(s);
-                StatusText.Text = RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。";
+                StatusText.Text = (RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。")
+                    + " · " + ChangeSummary(s);
                 if (previewError is not null) StatusText.Text += " · 预览未刷新";
                 return;
             }
@@ -963,7 +1008,7 @@ public sealed partial class MainWindow : Window
             DrawPreview(s);
             string detail = completed ? RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。"
                 : "后台未响应，请检查进程或重试。";
-            StatusText.Text = detail;
+            StatusText.Text = detail + " · " + ChangeSummary(s);
             if (previewError is not null) StatusText.Text += " · 预览未刷新";
         }
         catch (Exception ex) { StatusText.Text = "应用失败：" + ex.Message; }
