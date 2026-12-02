@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$LauncherPath)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @'
 using System;using System.Runtime.InteropServices;
@@ -16,7 +17,7 @@ $config=Join-Path $env:LOCALAPPDATA 'Nocturne\settings.ini'
 $hash=if(Test-Path -LiteralPath $config){(Get-FileHash -LiteralPath $config).Hash}else{''}
 $app=$null
 try {
-    $entry=Start-Process -FilePath $launcher -PassThru -WindowStyle Hidden
+    $entry=Start-LocalProcess -FilePath $launcher
     if(!$entry.WaitForExit(5000) -or $entry.ExitCode){throw 'Top-level launcher did not complete successfully.'}
     for($attempt=0;$attempt -lt 100;$attempt++){
         $app=Get-Process Penumbra -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $expected -and $_.MainWindowHandle -ne [IntPtr]::Zero} | Select-Object -First 1
@@ -44,7 +45,7 @@ try {
     if($updateHelp -notmatch '当前版本已为最新发行版|当前版本高于|可前往 GitHub|无法连接 GitHub|连接 GitHub 超时|检查次数已达上限|GitHub 暂时不可用|暂未找到公开|无法识别 GitHub 发行版|更新信息过大|读取更新信息失败|无法解析'){
         throw 'Startup did not finish or report its single GitHub release check.'
     }
-    $again=Start-Process -FilePath $launcher -PassThru -WindowStyle Hidden
+    $again=Start-LocalProcess -FilePath $launcher
     $again.WaitForExit(5000)|Out-Null
     Start-Sleep -Milliseconds 1500
     $running=@(Get-Process Penumbra -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $expected})

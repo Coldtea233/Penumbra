@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$ExecutablePath, [switch]$ReplaceRunningWindow, [string]$StateBackupPath, [switch]$SkipMouseDrag)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -85,7 +86,7 @@ if ($existing.Count -and $existing[0].Path -ne $expected) {
     [BlurControlsNative]::PostMessage($old.MainWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
     Assert ($old.WaitForExit(15000)) 'Existing settings window did not close; backend was not stopped.'
 }
-if (!$existing.Count -or $existing[0].Path -ne $expected) { Start-Process -FilePath $expected | Out-Null }
+if (!$existing.Count -or $existing[0].Path -ne $expected) { Start-LocalProcess -FilePath $expected | Out-Null }
 $app = $null
 for ($i=0; $i -lt 100; $i++) {
     $app = Get-Process Penumbra -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $expected -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1

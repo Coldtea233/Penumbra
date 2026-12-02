@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$RendererPath,[Parameter(Mandatory)][string]$OutputDirectory,[int]$Seconds=20,[switch]$OriginallyNoBackend,[switch]$SupplementalOnly)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -Path (Join-Path $PSScriptRoot 'PerformanceSampler.cs')
 Add-Type @'
@@ -62,7 +63,7 @@ function Read-Ui($app){
  return @{Process=$app;Path=$app.Path;Hwnd=$hwnd;Values=$values;Rect=$rect}
 }
 function Restore-Ui($saved){
- $app=Start-Process -FilePath $saved.Path -PassThru -WindowStyle Hidden
+ $app=Start-LocalProcess -FilePath $saved.Path
  $window=[IntPtr]::Zero
  for($i=0;$i -lt 80;$i++){Start-Sleep -Milliseconds 100;$window=[PerformanceUiNative]::Settings($app.Id);if($window -ne [IntPtr]::Zero){break}}
  if($window -eq [IntPtr]::Zero){throw 'Could not restore previous settings window.'}
@@ -154,8 +155,8 @@ try {
  Stop-Helper
  if($changedSession){
   if($originalBackendPath){
-   if($originalPaused){Start-Process -FilePath $originalBackendPath -ArgumentList '--tray-only' -WindowStyle Hidden|Out-Null}
-   else{Start-Process -FilePath $originalBackendPath -WindowStyle Hidden|Out-Null}
+   if($originalPaused){Start-LocalProcess -FilePath $originalBackendPath -ArgumentList '--tray-only'|Out-Null}
+   else{Start-LocalProcess -FilePath $originalBackendPath|Out-Null}
   }
   foreach($ui in $uis){Restore-Ui $ui}
   if($statusBytes){[IO.File]::WriteAllBytes($status,$statusBytes)}

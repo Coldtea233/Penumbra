@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$ExecutablePath,[Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @'
 using System;using System.Runtime.InteropServices;
@@ -31,7 +32,7 @@ function Check([bool]$ok,[string]$name){
 }
 function Start-App([string]$path){
  $report=Join-Path $output ('startup-'+[Guid]::NewGuid().ToString('N')+'.txt')
- $app=Start-Process -FilePath $path -ArgumentList @('--layout-test',"--instance-test=$scope",('"--startup-log='+$report+'"')) -PassThru -WindowStyle Hidden
+ $app=Start-LocalProcess -FilePath $path -ArgumentList @('--layout-test',"--instance-test=$scope",('"--startup-log='+$report+'"'))
  $processes.Add($app)
  return $app
 }

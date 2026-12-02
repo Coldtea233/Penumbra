@@ -37,13 +37,15 @@ try {
     & dotnet publish (Join-Path $projectRoot 'src\Nocturne.UI\Nocturne.UI.csproj') -c $Configuration -p:Platform=x64 -p:UseSharedCompilation=false -p:BuildInParallel=false -m:1 -o $appDirectory @restoreOptions @storePublishOptions
     if ($LASTEXITCODE) { throw 'WinUI 3 编译失败' }
 } finally { $env:DOTNET_gcServer=$penumbraPreviousGcServer }
-$test = Start-Process (Join-Path $appDirectory 'Nocturne.Renderer.exe') -ArgumentList '--self-test' -PassThru -Wait -WindowStyle Hidden
+# 提权会话里 ShellExecute 启动未签名程序会弹“打开文件 - 安全警告”，统一走 CreateProcess。
+. (Join-Path $PSScriptRoot 'tests\Start-LocalProcess.ps1')
+$test = Start-LocalProcess (Join-Path $appDirectory 'Nocturne.Renderer.exe') -ArgumentList '--self-test' -Wait
 if ($test.ExitCode) { throw "暗角公式测试失败: $($test.ExitCode)" }
 if (!$SkipStartupCheck) {
     $testDirectory=Join-Path $projectRoot 'tests\bin'
     New-Item -ItemType Directory -Force -Path $testDirectory | Out-Null
     $startupReport=Join-Path $testDirectory ('PublishedStartup-'+[Guid]::NewGuid().ToString('N')+'.txt')
-    $startup=Start-Process -FilePath (Join-Path $appDirectory 'Penumbra.exe') -ArgumentList ('"--startup-check='+$startupReport+'"') -PassThru -WindowStyle Hidden
+    $startup = Start-LocalProcess -FilePath (Join-Path $appDirectory 'Penumbra.exe') -ArgumentList ('"--startup-check=' + $startupReport + '"')
     if (!$startup.WaitForExit(15000)) { throw "界面启动检查超时：$startupReport" }
     if ($startup.ExitCode -or !(Test-Path -LiteralPath $startupReport) -or (Get-Content -LiteralPath $startupReport -First 1) -ne 'PASS') {
         if (Test-Path -LiteralPath $startupReport) { Get-Content -LiteralPath $startupReport | Write-Host }

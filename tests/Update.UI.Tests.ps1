@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$ExecutablePath,[Parameter(Mandatory)][string]$ScreenshotDirectory,
     [ValidateSet('Current','Available')][string]$ExpectedState='Current',[string]$ExpectedReleaseVersion)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $config=Join-Path $env:LOCALAPPDATA 'Nocturne/settings.ini'
 $before=if(Test-Path -LiteralPath $config){(Get-FileHash -LiteralPath $config).Hash}else{''}
@@ -8,7 +9,7 @@ $versionInfo=(Get-Item -LiteralPath $ExecutablePath).VersionInfo
 $expectedVersion='v{0}.{1}.{2}' -f $versionInfo.FileMajorPart,$versionInfo.FileMinorPart,$versionInfo.FileBuildPart
 $app=$null
 try{
-    $app=Start-Process -FilePath (Resolve-Path -LiteralPath $ExecutablePath).Path -ArgumentList '--update-test' -PassThru -WindowStyle Hidden
+    $app=Start-LocalProcess -FilePath (Resolve-Path -LiteralPath $ExecutablePath).Path -ArgumentList '--update-test'
     $deadline=[DateTime]::UtcNow.AddSeconds(15)
     do{$app.Refresh();if($app.MainWindowHandle -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
     if($app.MainWindowHandle -eq [IntPtr]::Zero){throw 'Isolated update settings window did not load.'}
