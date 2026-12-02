@@ -200,5 +200,30 @@ PreviewBlur.Apply(fullPreview, 640, 360, BlurParameters.PreviewSigma(24, 640, 28
 var previewClock = System.Diagnostics.Stopwatch.StartNew();
 for (int i = 0; i < 5; i++) PreviewBlur.Apply(fullPreview, 640, 360, BlurParameters.PreviewSigma(i * 12, 640, 2880));
 Console.WriteLine($"{{\"PreviewOnly640x360MeanMs\":{previewClock.Elapsed.TotalMilliseconds / 5:F3},\"DesktopDoesNotCallPreviewFilter\":true}}");
+var styled = defaults with { Curve = VignetteCurve.Gaussian, TintColor = "#0E1628" };
+Check(Settings.Parse(styled.Serialize().Split('\n')) == styled, "curve and custom tint round-trip");
+var styledParsed = Settings.Parse(["vignetteCurve=3", "tintColor=#0e1628"]);
+Check(styledParsed.Curve == VignetteCurve.Gaussian && styledParsed.TintColor == "#0E1628", "lowercase tint color normalizes");
+Check(Settings.Parse(["tintColor=zzzzzz"]).TintColor is null, "invalid tint color falls back to preset");
+Check(PreviewEffects.ParseTint("#0E1628", 0) == (14, 22, 40), "custom tint parsed as RGB");
+Check(PreviewEffects.ParseTint(null, 1) == (14, 22, 40), "legacy preset tint retained");
+double[,] curveGolden = { { .25, .5, .75 }, { .146446609, .5, .853553391 },
+    { .17992902, .555279169, .857722067 }, { .058525994, .182425524, .444720831 } };
+for (int curve = 1; curve <= 4; curve++)
+    for (int sample = 0; sample < 3; sample++)
+        Check(Math.Abs(PreviewEffects.Factor((VignetteCurve)curve, .25 * (sample + 1)) - curveGolden[curve - 1, sample]) < 1e-8,
+            $"curve {curve} golden sample {sample} matches native");
+var curvedPreview = PreviewEffects.Draw(desktopImage, desktopIcons, 64, 48, styled, 0, new byte[desktopImage.Length]);
+Check(!curvedPreview.SequenceEqual(protectedSharp), "selecting a curve changes preview pixels");
+string presetText = PresetData.Export(styled, "测试\"预设\n");
+var (presetSettings, presetName) = PresetData.Import(presetText);
+Check(presetSettings == styled && presetName == "测试\"预设\n", "td preset round-trips settings, name and escapes");
+Check(presetText.StartsWith(PresetData.Header) && presetText.Contains("\"vignetteCurve\": 3,"), "td preset follows specification syntax");
+bool rejectsEqualsSyntax = false;
+try { PresetData.Import("[curve = 3]"); } catch (FormatException) { rejectsEqualsSyntax = true; }
+Check(rejectsEqualsSyntax, "td preset rejects non-spec equals syntax");
+bool rejectsWrongKind = false;
+try { PresetData.Import("[ \"kind\": \"other\", \"opacity\": 0.5 ]"); } catch (FormatException) { rejectsWrongKind = true; }
+Check(rejectsWrongKind, "td preset rejects foreign documents");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

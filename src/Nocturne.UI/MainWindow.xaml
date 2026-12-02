@@ -190,6 +190,16 @@
           <ComboBox x:Name="TintCombo" Header="暗角色调" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
             <ComboBoxItem Content="碳黑"/><ComboBoxItem Content="墨蓝"/><ComboBoxItem Content="暖黑"/>
           </ComboBox>
+          <TextBox x:Name="TintColorBox" Header="自定义色调（#RRGGBB，留空则用上方预设）" PlaceholderText="#0E1628" TextChanged="TintColor_Changed"/>
+          <ComboBox x:Name="CurveCombo" Header="衰减曲线" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="平滑（默认）"/><ComboBoxItem Content="线性"/><ComboBoxItem Content="余弦"/><ComboBoxItem Content="高斯"/><ComboBoxItem Content="指数"/>
+          </ComboBox>
+          <TextBox x:Name="PresetNameBox" Header="预设名称" PlaceholderText="我的预设"/>
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="导出预设 (.td)" Click="ExportPreset_Click"/>
+            <Button Grid.Column="1" Content="导入预设" Click="ImportPreset_Click"/>
+          </Grid>
           <ComboBox x:Name="MonitorCombo" Header="屏幕范围" HorizontalAlignment="Stretch" SelectedIndex="0">
             <ComboBoxItem Content="所有屏幕 · 每屏独立暗角"/><ComboBoxItem Content="仅主屏幕"/>
           </ComboBox>

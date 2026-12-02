@@ -13,5 +13,6 @@
     <Compile Include="../../src/Nocturne.UI/PreviewEffects.cs" Link="PreviewEffects.cs" />
     <Compile Include="../../src/Nocturne.UI/SettingsLayoutMetrics.cs" Link="SettingsLayoutMetrics.cs" />
     <Compile Include="../../src/Nocturne.UI/SettingsInstance.cs" Link="SettingsInstance.cs" />
+    <Compile Include="../../src/Nocturne.UI/PresetData.cs" Link="PresetData.cs" />
   </ItemGroup>
 </Project>

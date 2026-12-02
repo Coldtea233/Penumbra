@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     private bool installingUpdate;
     private UpdateResult? availableUpdate;
     private readonly CancellationTokenSource updateCancellation = new();
+    private IntPtr windowHandle;
     private WriteableBitmap? previewBitmap;
     private byte[]? previewPixels;
     private byte[]? colorPreview;
@@ -63,6 +64,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        windowHandle = hwnd;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         windowSizing = new WindowSizing(hwnd, 480, 320);
         wallpaperStatusTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -177,6 +179,8 @@ public sealed partial class MainWindow : Window
         DarkenIconsCheckBox.IsChecked = s.DarkenIcons;
         FocusOnlyCheckBox.IsChecked = s.FocusOnly;
         AnimationSpeedSlider.Value = (int)s.VignetteSpeed;
+        CurveCombo.SelectedIndex = (int)s.Curve;
+        TintColorBox.Text = s.TintColor ?? string.Empty;
         animationDurations = s.AnimationDurations;
         BlurEnabledCheckBox.IsOn = s.BlurEnabled;
         BlurRadiusSlider.Value = s.BlurRadius;
@@ -201,11 +205,58 @@ public sealed partial class MainWindow : Window
             BlurRadiusSlider.Value,
             OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && SaturationEnabledCheckBox.IsOn,
             SaturationSlider.Value,
-            (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value)
+            (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value,
+            (VignetteCurve)Math.Clamp(CurveCombo.SelectedIndex, 0, 4), NormalizedTint())
         {
             AnimationDurations = animationDurations,
             BlurRenderRate = SelectedBlurRate
         };
+    }
+    private string? NormalizedTint()
+    {
+        string text = TintColorBox.Text.Trim();
+        if (text.Length == 0) return null;
+        if (text[0] == '#') text = text[1..];
+        if (text.Length != 6 || !text.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("自定义色调必须是 #RRGGBB 六位十六进制。");
+        return "#" + text.ToUpperInvariant();
+    }
+    private void TintColor_Changed(object sender, Microsoft.UI.Xaml.Controls.TextChangedEventArgs e) => SchedulePreviewRender();
+    private async void ExportPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            string name = PresetNameBox.Text.Trim();
+            if (name.Length == 0) name = "Penumbra 预设";
+            var picker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+            picker.SuggestedFileName = name;
+            picker.FileTypeChoices.Add("tie:data 预设", new List<string> { ".td" });
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+            await Windows.Storage.FileIO.WriteTextAsync(file, PresetData.Export(ReadControls(), name));
+            StatusText.Text = "已导出预设：" + file.Name;
+        }
+        catch (Exception ex) { StatusText.Text = "导出预设失败：" + ex.Message; }
+    }
+    private async void ImportPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+            picker.FileTypeFilter.Add(".td");
+            picker.FileTypeFilter.Add(".data.tie");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            var (settings, name) = PresetData.Import(await Windows.Storage.FileIO.ReadTextAsync(file));
+            LoadControls(settings);
+            PresetNameBox.Text = name;
+            StatusText.Text = "已载入预设：" + name + "，点击“应用到桌面”保存";
+        }
+        catch (Exception ex) { StatusText.Text = "导入预设失败：" + ex.Message; }
     }
     private async void AnimationTest_Click(object sender, RoutedEventArgs e)
     {
