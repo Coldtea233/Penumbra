@@ -289,10 +289,11 @@ public sealed partial class MainWindow : Window
         try
         {
             SaturationBox.Value = SaturationSlider.Value;
-            bool available = wallpaperRunning && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+            // Windows 11 即可用：渲染器优先锚定 Wallpaper Engine 壁纸分支，
+            // 没有 WE 时直接采样 Explorer 的纯壁纸 WorkerW，图标不受影响。
+            bool available = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
             SaturationEnabledCheckBox.IsEnabled = SaturationSlider.IsEnabled = SaturationBox.IsEnabled = available;
-            SaturationAvailabilityText.Text = !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
-                ? "此功能需要 Windows 11" : available ? "" : "运行 Wallpaper Engine 后可启用";
+            SaturationAvailabilityText.Text = available ? "" : "此功能需要 Windows 11";
             SaturationAvailabilityText.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
         }
         finally { updatingSaturationControls = false; }
@@ -587,7 +588,7 @@ public sealed partial class MainWindow : Window
         if (snapshot is null) return;
         int w = snapshot.Width, h = snapshot.Height;
         double sigma = s.BlurEnabled ? BlurParameters.PreviewSigma(s.BlurRadius, w, GetSystemMetrics(0)) : 0;
-        previewComposer.Draw(snapshot, s, sigma, wallpaperRunning);
+        previewComposer.Draw(snapshot, s, sigma);
     }
     private async void CapturePreview_Click(object sender, RoutedEventArgs e)
     {

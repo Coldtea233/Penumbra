@@ -25,7 +25,7 @@ inline HANDLE OpenEngine(DWORD pid) {
     if(!valid) { CloseHandle(process); return nullptr; }
     return process;
 }
-struct Layer { HWND wallpaper{},host{}; DWORD pid{}; RECT bounds{}; };
+struct Layer { HWND wallpaper{},host{}; DWORD pid{}; RECT bounds{}; bool background=false; };
 inline std::vector<Layer> Find() {
     std::vector<Layer> layers;
     EnumWindows([](HWND root,LPARAM data)->BOOL {
@@ -51,8 +51,57 @@ inline std::vector<Layer> Find() {
     },reinterpret_cast<LPARAM>(&layers));
     return layers;
 }
-inline bool Place(HWND window,const Layer& layer,const RECT& screen,bool visible) {
+// 非 Wallpaper Engine 环境：壁纸由 Explorer 的纯壁纸 WorkerW 绘制（不含图标
+// 视图 SHELLDLL_DefView）。把降饱和采样子窗口放进该宿主即可采样壁纸；图标视图
+// 是 Progman/DefView 一侧的兄弟窗口，位于其上，颜色不受影响。找不到纯壁纸
+// 宿主（如壁纸直接由 Progman 绘制的系统）时返回空，调用方必须保持“不支持”
+// 的诚实报告而不是退化为覆盖图标的实现。
+inline std::vector<Layer> FindBackground() {
+    std::vector<Layer> layers;
+    EnumWindows([](HWND root,LPARAM data)->BOOL {
+        if(!IsHost(root)||!IsWindowVisible(root)) return TRUE;
+        // 图标宿主绝不作为背景锚点：进去就会采样到 GDI 图标。
+        if(FindWindowExW(root,nullptr,L"SHELLDLL_DefView",nullptr)) return TRUE;
+        // 已有 WE 壁纸分支的宿主由 Find() 负责，这里跳过（WE 窗口类名以 WPE 为前缀）。
+        bool weBranch=false;
+        EnumChildWindows(root,[](HWND child,LPARAM data)->BOOL {
+            wchar_t name[64]{}; GetClassNameW(child,name,64);
+            if(wcsncmp(name,L"WPE",3)==0) { *reinterpret_cast<bool*>(data)=true; return FALSE; }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&weBranch));
+        if(weBranch) return TRUE;
+        RECT bounds{}; if(!GetWindowRect(root,&bounds)||bounds.right<=bounds.left||bounds.bottom<=bounds.top) return TRUE;
+        DWORD pid=0; GetWindowThreadProcessId(root,&pid);
+        // 宿主属主是 Explorer 而非 WE 引擎，不做进程名校验；宿主失效由
+        // 刷新检查的 IsWindow 判定（同 Place 对 layer.host 的处理）。
+        auto& result=*reinterpret_cast<std::vector<Layer>*>(data);
+        if(std::none_of(result.begin(),result.end(),[&](const Layer& item){return item.host==root&&EqualRect(&item.bounds,&bounds);}))
+            result.push_back({root,root,pid,bounds,true});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&layers));
+    return layers;
+}
+// 背景采样子窗口的落位：正确状态=可见、矩形匹配、宿内最顶层子窗口。
+// 与 Place 不同，宿内没有 WPE 兄弟可作基准，因此以“上方无外进程兄弟”为准。
+inline bool PlaceBackground(HWND window,const Layer& layer,const RECT& screen,bool visible) {
     if(!visible) { if(IsWindowVisible(window)) ShowWindow(window,SW_HIDE); return true; }
+    if(!IsWindow(window)||!IsWindow(layer.host)||GetParent(window)!=layer.host) {
+        if(IsWindow(window)) ShowWindow(window,SW_HIDE);
+        return false;
+    }
+    // Explorer 可能在壁纸/桌面重启后把图标视图挂回宿主；出现立即停用。
+    if(FindWindowExW(layer.host,nullptr,L"SHELLDLL_DefView",nullptr)) {ShowWindow(window,SW_HIDE);return false;}
+    POINT origin{screen.left,screen.top}; ScreenToClient(layer.host,&origin);
+    RECT current{}; GetWindowRect(window,&current);
+    bool inOrder=true;
+    for(HWND above=GetWindow(window,GW_HWNDPREV);above;above=GetWindow(above,GW_HWNDPREV)) {
+        DWORD pid=0;GetWindowThreadProcessId(above,&pid);
+        if(pid!=GetCurrentProcessId()) { inOrder=false;break; }
+    }
+    if(IsWindowVisible(window)&&EqualRect(&current,&screen)&&inOrder) return true;
+    return SetWindowPos(window,HWND_TOP,origin.x,origin.y,screen.right-screen.left,screen.bottom-screen.top,SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE;
+}
+inline bool Place(HWND window,const Layer& layer,const RECT& screen,bool visible) {    if(!visible) { if(IsWindowVisible(window)) ShowWindow(window,SW_HIDE); return true; }
     if(!IsWindow(window)||!IsWindow(layer.host)||!IsWindow(layer.wallpaper)||GetParent(window)!=layer.host) {
         if(IsWindow(window)) ShowWindow(window,SW_HIDE);
         return false;

@@ -1126,6 +1126,8 @@ bool PositionColorSurfaces() {
                 }
             if(!PlaceDesktopPopup(s.composition.hwnd,s.rect,visible,above)) return false;
             if(frozenBelow&&!PlaceDesktopPopup(frozenBelow,s.rect,true,s.composition.hwnd)) return false;
+        } else if(s.layer.background) {
+            if(!wallpaper_layer::PlaceBackground(s.composition.hwnd,s.layer,s.rect,visible)) return false;
         } else if(!wallpaper_layer::Place(s.composition.hwnd,s.layer,s.rect,visible)) return false;
     }
     return true;
@@ -1139,7 +1141,10 @@ void AdvanceColorAnimation() {
     if(!PositionColorSurfaces()) ClearColor();
 }
 void SetColorVisibility(bool visible) {
-    visible=visible&&params.saturationEnabled&&!paused&&wallpaperProcess;
+    const bool anchored=wallpaperProcess!=nullptr
+        ||std::any_of(colorSurfaces.begin(),colorSurfaces.end(),
+            [](const auto& s){return s.layer.background;});
+    visible=visible&&params.saturationEnabled&&!paused&&anchored;
     if(colorSurfaces.empty()||visible==colorTransition.Target()) return;
     if(std::any_of(colorSurfaces.begin(),colorSurfaces.end(),[](const auto& s){return !s.includeIcons;})&&
         !ThawBlur()) FailBlur();
@@ -1185,9 +1190,12 @@ std::vector<ColorSurface> PlanColorSurfaces(const std::vector<Surface>& monitors
     for(const auto& monitor:monitors) for(const auto& layer:layers) {
         RECT rect{};
         if(!IntersectRect(&rect,&layer.bounds,&monitor.rect)) continue;
-        ColorSurface s;s.layer=layer;s.includeIcons=params.darkenIcons;
+        ColorSurface s;s.layer=layer;
+        // 背景宿主采样的区域在图标视图之下，永远不包含图标；只有 darkenIcons
+        // 且锚定 WE 壁纸分支时才使用覆盖整个桌面的 popup。
+        s.includeIcons=params.darkenIcons&&!layer.background;
         s.rect=s.includeIcons?monitor.rect:rect;desired.push_back(std::move(s));
-        if(params.darkenIcons) break; // One full-desktop filter per monitor, never double-desaturate.
+        if(params.darkenIcons&&!layer.background) break; // One full-desktop filter per monitor, never double-desaturate.
     }
     return desired;
 }
@@ -1209,8 +1217,13 @@ HRESULT CreateColorSurface(ColorSurface& s) {
 bool RefreshColorLayers() {
     colorLastResult=S_OK;
     if(!params.saturationEnabled||paused) { ClearColor(); return true; }
+    // 优先锚定 WE 壁纸分支；没有 WE 时回退到 Explorer 的纯壁纸 WorkerW 宿主。
     auto desired=PlanColorSurfaces(surfaces,wallpaper_layer::Find());
-    bool same=!desired.empty()&&desired.size()==colorSurfaces.size()&&wallpaperProcess&&WaitForSingleObject(wallpaperProcess,0)==WAIT_TIMEOUT;
+    if(desired.empty()) desired=PlanColorSurfaces(surfaces,wallpaper_layer::FindBackground());
+    const bool background=!desired.empty()&&desired.front().layer.background;
+    bool same=!desired.empty()&&desired.size()==colorSurfaces.size()
+        &&(background?IsWindow(desired.front().layer.host)
+                     :wallpaperProcess&&WaitForSingleObject(wallpaperProcess,0)==WAIT_TIMEOUT);
     if(same) for(size_t i=0;i<desired.size();i++) {
         auto& a=desired[i];auto& b=colorSurfaces[i];
         if(a.includeIcons!=b.includeIcons||a.layer.wallpaper!=b.layer.wallpaper||a.layer.host!=b.layer.host||a.layer.pid!=b.layer.pid||!EqualRect(&a.rect,&b.rect)||!IsWindow(b.composition.hwnd)) { same=false;break; }
@@ -1222,8 +1235,13 @@ bool RefreshColorLayers() {
     ClearColor();
     if(desired.empty()) return true; // Waiting for a supported WE desktop.
     if(!desktop_blur::TransparencyAllowed()) { colorLastResult=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);return false; }
-    wallpaperProcess=wallpaper_layer::OpenEngine(desired.front().layer.pid);
-    if(!wallpaperProcess) return true;
+    if(background) {
+        // 背景路径锚定 Explorer 宿主，无引擎进程句柄可等；宿主变化由刷新检查发现。
+        if(wallpaperProcess) { CloseHandle(wallpaperProcess); wallpaperProcess=nullptr; }
+    } else {
+        wallpaperProcess=wallpaper_layer::OpenEngine(desired.front().layer.pid);
+        if(!wallpaperProcess) return true;
+    }
     if(!blurEngine) blurEngine=std::make_unique<desktop_blur::Engine>();
     for(auto& s:desired) {
         // Unchecked: wallpaper-only child, preserving original icon colors.
@@ -1574,6 +1592,7 @@ bool Rebuild() {
     }
     if(params.saturationEnabled) {
         if(!RefreshColorLayers()) message+=L" · 降饱和度不可用，其他效果保留";
+        else if(params.saturationEnabled&&colorSurfaces.empty()) message+=L" · 未找到可采样的壁纸宿主，降饱和度暂不可用";
         else if(colorSurfaces.empty()) message+=L" · 降饱和度待命（等待 Wallpaper Engine 壁纸）";
         else { wchar_t text[96];swprintf(text,96,L" · 饱和度 %.0f%%（%ls）",params.saturation,params.darkenIcons?L"壁纸与图标":L"仅壁纸");message+=text; }
         UpdateWindowState();

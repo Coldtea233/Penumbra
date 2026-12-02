@@ -34,7 +34,8 @@ internal sealed class PreviewComposer
         InvalidateColor();
     }
 
-    internal void Draw(DesktopSnapshot snapshot, Settings settings, double sigma, bool wallpaperRunning)
+    // 预览是对壁纸快照的静态重绘：降饱和不依赖 Wallpaper Engine 是否运行。
+    internal void Draw(DesktopSnapshot snapshot, Settings settings, double sigma)
     {
         int width = snapshot.Width, height = snapshot.Height;
         if (bitmap is null || pixels is null || pixels.Length != width * height * 4)
@@ -46,7 +47,7 @@ internal sealed class PreviewComposer
         }
         var destination = pixels;
         byte[] source = snapshot.Pixels;
-        if (settings.SaturationEnabled && wallpaperRunning)
+        if (settings.SaturationEnabled)
         {
             if (colorCache is null || colorSaturation != settings.Saturation || colorDarkenIcons != settings.DarkenIcons)
             {
