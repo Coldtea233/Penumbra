@@ -225,5 +225,11 @@ Check(rejectsEqualsSyntax, "td preset rejects non-spec equals syntax");
 bool rejectsWrongKind = false;
 try { PresetData.Import("[ \"kind\": \"other\", \"opacity\": 0.5 ]"); } catch (FormatException) { rejectsWrongKind = true; }
 Check(rejectsWrongKind, "td preset rejects foreign documents");
+var tiered = defaults with { Tier = PerformanceTier.Quality };
+Check(Settings.Parse(tiered.Serialize().Split('\n')) == tiered, "performance tier round-trips");
+Check(Settings.Parse(["performanceTier=2"]).Tier == PerformanceTier.Quality, "explicit tier parses");
+Check(Settings.Parse(["performanceTier=-1"]).Tier == PerformanceTier.Auto, "auto tier parses");
+Check(Settings.Parse(["performanceTier=7"]).Tier == PerformanceTier.Auto, "unknown tier falls back to auto");
+Check(Settings.Parse(["performanceTier=1.5"]).Tier == PerformanceTier.Auto, "fractional tier falls back to auto");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

@@ -180,6 +180,7 @@ public sealed partial class MainWindow : Window
         FocusOnlyCheckBox.IsChecked = s.FocusOnly;
         AnimationSpeedSlider.Value = (int)s.VignetteSpeed;
         CurveCombo.SelectedIndex = (int)s.Curve;
+        TierCombo.SelectedIndex = (int)s.Tier + 1;
         TintColorBox.Text = s.TintColor ?? string.Empty;
         animationDurations = s.AnimationDurations;
         BlurEnabledCheckBox.IsOn = s.BlurEnabled;
@@ -206,7 +207,8 @@ public sealed partial class MainWindow : Window
             OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && SaturationEnabledCheckBox.IsOn,
             SaturationSlider.Value,
             (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value,
-            (VignetteCurve)Math.Clamp(CurveCombo.SelectedIndex, 0, 4), NormalizedTint())
+            (VignetteCurve)Math.Clamp(CurveCombo.SelectedIndex, 0, 4), NormalizedTint(),
+            (PerformanceTier)Math.Clamp(TierCombo.SelectedIndex - 1, -1, 2))
         {
             AnimationDurations = animationDurations,
             BlurRenderRate = SelectedBlurRate

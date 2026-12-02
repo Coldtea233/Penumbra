@@ -33,6 +33,7 @@ internal static class PresetData
         text += "    \"vignetteFastMs\": " + settings.AnimationDurations.Fast + ",\n";
         text += "    \"vignetteBalancedMs\": " + settings.AnimationDurations.Balanced + ",\n";
         text += "    \"vignetteElegantMs\": " + settings.AnimationDurations.Elegant + ",\n";
+        text += "    \"performanceTier\": " + (int)settings.Tier + ",\n";
         return text + "]\n";
     }
 

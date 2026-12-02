@@ -203,6 +203,9 @@
           <ComboBox x:Name="MonitorCombo" Header="屏幕范围" HorizontalAlignment="Stretch" SelectedIndex="0">
             <ComboBoxItem Content="所有屏幕 · 每屏独立暗角"/><ComboBoxItem Content="仅主屏幕"/>
           </ComboBox>
+          <ComboBox x:Name="TierCombo" Header="性能档" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="自动（按设备推荐）"/><ComboBoxItem Content="安静"/><ComboBoxItem Content="均衡"/><ComboBoxItem Content="画质"/>
+          </ComboBox>
           <CheckBox x:Name="DarkenIconsCheckBox" Content="压暗桌面图标" Checked="IconOption_Changed" Unchecked="IconOption_Changed"/>
           <StackPanel Spacing="6" Margin="0,4,0,0">
             <CheckBox x:Name="FocusOnlyCheckBox" Content="仅在有窗口时淡入暗角"/>
