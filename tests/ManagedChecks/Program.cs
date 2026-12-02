@@ -238,5 +238,26 @@ Check(Settings.Parse(["ruleApps=Code.EXE; notepad ,,WeChat"]).RuleApps == "code;
 Check(ruled.Serialize().Contains("ruleApps=code;notepad;wechat"), "rule apps serialize normalized");
 Check(Settings.Parse(["ruleMode=9"]).RuleMode == AppRuleMode.Off, "unknown rule mode falls back to off");
 Check(Settings.Parse(["ruleApps=,,;"]).RuleApps == "", "empty rule list normalizes to empty");
+// 配置单一来源契约（C# 侧）：黄金夹具必须与 Serialize() 逐字节一致（仅换行归一化）。
+// 夹具漂移时用 `dotnet run --project ManagedChecks -c Release -- regenerate-contract` 再生，
+// 然后同步更新 SettingsContractTests.cpp 的原生期望值。
+var contract = defaults with
+{
+    Opacity = .37, Radius = .52, Feather = .70, Shape = 1.4, CenterX = .42, CenterY = .58,
+    Tint = 1, PrimaryOnly = true, DarkenIcons = true, BlurEnabled = true, BlurRadius = 18.5,
+    SaturationEnabled = true, Saturation = 55, VignetteSpeed = VignetteAnimationSpeed.Elegant,
+    Curve = VignetteCurve.Gaussian, TintColor = "#1A2B3C", Tier = PerformanceTier.Quality,
+    RuleMode = AppRuleMode.Whitelist, RuleApps = "code;notepad;wechat", HotkeyPause = "Ctrl+Alt+P",
+    BlurRenderRate = DesktopBlurRate.Hz60, AnimationDurations = new(480, 760, 1140)
+};
+string fixturePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "fixtures", "settings-contract.ini"));
+string serialized = contract.Serialize();
+if (args.Contains("regenerate-contract"))
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(fixturePath)!);
+    File.WriteAllText(fixturePath, serialized, new System.Text.UTF8Encoding(false));
+    Console.WriteLine("{\"SettingsContractFixture\":\"regenerated\"}");
+}
+Check(File.ReadAllText(fixturePath).Replace("\r", "") == serialized, "settings contract fixture matches C# serialization");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

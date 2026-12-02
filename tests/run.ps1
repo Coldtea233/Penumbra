@@ -4,7 +4,7 @@ if(!$Toolchain){throw 'Pass -Toolchain with the llvm-mingw directory.'}
 $Toolchain=(Resolve-Path -LiteralPath $Toolchain).Path
 $testDirectory=Join-Path $PSScriptRoot 'bin'
 New-Item -ItemType Directory -Force $testDirectory|Out-Null
-$testNames=@('IconCaptureResponsivenessTests','DesktopLayeringTests','RendererTests','VignettePixelsTests','IconMaskTests','CapabilityTests','AppRulesTests','HotkeyTests','WallpaperLayerTests')
+$testNames=@('IconCaptureResponsivenessTests','DesktopLayeringTests','RendererTests','VignettePixelsTests','IconMaskTests','CapabilityTests','AppRulesTests','HotkeyTests','WallpaperLayerTests','SettingsContractTests')
 if($InstallerOnly){$testNames=@('InstallerTests')}
 if($WindowEvents){$testNames+=@('WindowPresenceTests','WindowQueryTests')}
 if($VisualProbe){$testNames+='LayeredOpacityTests'}
