@@ -23,6 +23,7 @@
 #include <atomic>
 #include <process.h>
 #include "focus_animation.h"
+#include "capabilities.h"
 #include "desktop_blur.h"
 #include "blur_snapshot.h"
 #include "blur_bounds.h"
@@ -44,6 +45,9 @@ struct Params {
     bool customTint=false;
     unsigned char customR=0,customG=0,customB=0;
     bool primary=false, darkenIcons=false, focusOnly=false, blurEnabled=false, saturationEnabled=false;
+    int tier=-1;                      // -1 自动，0..2 显式档位
+    bool tierExplicit=false;
+    capabilities::Info capabilitiesInfo;
     blur_snapshot::RenderRate blurRenderRate=blur_snapshot::DefaultRenderRate;
     int animationDurationMs=static_cast<int>(focus_animation::Transition::FullDurationMs(focus_animation::Speed::Balanced));
 };
@@ -241,6 +245,75 @@ bool ParseHexColor(const wchar_t* text,unsigned char& red,unsigned char& green,u
     red=bytes[0];green=bytes[1];blue=bytes[2];
     return true;
 }
+// 启动与重载时各探测一次：只读注册表与显示设置，不创建窗口、不留轮询。
+struct MonitorScan {
+    int count=0;
+    UINT firstDpi=96;
+    bool mixed=false;
+    std::uint64_t pixels=0;
+    capabilities::Info* info=nullptr;
+    HRESULT(WINAPI* getDpi)(HMONITOR,UINT,UINT*,UINT*)=nullptr;
+};
+BOOL CALLBACK ScanMonitor(HMONITOR monitor,HDC,LPRECT,LPARAM data) {
+    auto& scan=*reinterpret_cast<MonitorScan*>(data);
+    MONITORINFOEXW details{}; details.cbSize=sizeof(details);
+    if(!GetMonitorInfoW(monitor,&details)) return TRUE;
+    const long width=details.rcMonitor.right-details.rcMonitor.left;
+    const long height=details.rcMonitor.bottom-details.rcMonitor.top;
+    if(width<=0||height<=0) return TRUE;
+    scan.pixels+=static_cast<std::uint64_t>(width)*static_cast<std::uint64_t>(height);
+    UINT x=96,y=96;
+    if(scan.getDpi&&scan.getDpi(monitor,0,&x,&y)==S_OK) {
+        if(scan.count>0&&x!=scan.firstDpi) scan.mixed=true;
+        if(scan.count==0) scan.firstDpi=x;
+    }
+    ++scan.count;
+    return TRUE;
+}
+capabilities::Info DetectCapabilities() {
+    capabilities::Info info;
+    using RtlGetVersionFn=LONG(WINAPI*)(OSVERSIONINFOW*);
+    auto rtl=reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlGetVersion"));
+    OSVERSIONINFOW version{sizeof(version)};
+    info.composition=rtl&&rtl(&version)==0&&version.dwBuildNumber>=22000;
+    info.transparency=desktop_blur::TransparencyAllowed();
+    MonitorScan scan;
+    scan.info=&info;
+    HMODULE shcore=LoadLibraryW(L"Shcore.dll");
+    if(shcore) scan.getDpi=reinterpret_cast<HRESULT(WINAPI*)(HMONITOR,UINT,UINT*,UINT*)>(
+        reinterpret_cast<void*>(GetProcAddress(shcore,"GetDpiForMonitor")));
+    EnumDisplayMonitors(nullptr,nullptr,ScanMonitor,reinterpret_cast<LPARAM>(&scan));
+    if(shcore) FreeLibrary(shcore);
+    info.monitors=scan.count>0?scan.count:1;
+    info.pixels=scan.pixels;
+    info.mixedDpi=scan.mixed;
+    DEVMODEW mode{}; mode.dmSize=sizeof(mode);
+    if(EnumDisplaySettingsExW(nullptr,ENUM_CURRENT_SETTINGS,&mode,0)&&mode.dmDisplayFrequency>1)
+        info.refreshHz=static_cast<int>(mode.dmDisplayFrequency);
+    return info;
+}
+void WriteIntSetting(const wchar_t* file,const wchar_t* key,int value) {
+    wchar_t text[16]{};
+    swprintf(text,16,L"%d",value);
+    WritePrivateProfileStringW(L"capabilities",key,text,file);
+}
+void WriteCapabilitiesFile(const capabilities::Info& info,int tier,bool explicitTier) {
+    // 与 settings.ini 同目录：设置界面按同一位置读取，测试沙盒也天然隔离。
+    const size_t slash=configFile.find_last_of(L'\\');
+    const std::wstring directory=slash==std::wstring::npos?configFile:configFile.substr(0,slash);
+    const std::wstring file=directory+L"\\capabilities.ini";
+    WriteIntSetting(file.c_str(),L"composition",info.composition?1:0);
+    WriteIntSetting(file.c_str(),L"transparency",info.transparency?1:0);
+    WriteIntSetting(file.c_str(),L"monitors",info.monitors);
+    WriteIntSetting(file.c_str(),L"refreshHz",info.refreshHz);
+    wchar_t pixels[24]{};
+    swprintf(pixels,24,L"%llu",static_cast<unsigned long long>(info.pixels));
+    WritePrivateProfileStringW(L"capabilities",L"pixels",pixels,file.c_str());
+    WriteIntSetting(file.c_str(),L"mixedDpi",info.mixedDpi?1:0);
+    WriteIntSetting(file.c_str(),L"recommended",static_cast<int>(capabilities::Recommend(info)));
+    WriteIntSetting(file.c_str(),L"selected",tier);
+    WriteIntSetting(file.c_str(),L"override",explicitTier?1:0);
+}
 void Load() {
     params.opacity=ReadNumber(L"opacity",.68,0,1); params.radius=ReadNumber(L"radius",.48,.05,1.5);
     params.feather=ReadNumber(L"feather",.65,.05,1.5); params.shape=ReadNumber(L"shape",1,.3,2.5);
@@ -260,8 +333,22 @@ void Load() {
     params.blurEnabled=ReadNumber(L"blurEnabled",0,0,1)==1;
     const bool legacyFreeze=ReadNumber(L"blurFreezeAfterFade",0,0,1)==1;
     const double legacyMode=ReadNumber(L"blurMode",legacyFreeze?2:-1,0,2);
-    params.blurRenderRate=blur_snapshot::ResolveRenderRate(
-        ReadNumber(L"blurRenderRate",-2,-HUGE_VAL,HUGE_VAL),legacyMode);
+    // performanceTier=-1 自动，0..2 显式；非法或越界值一律回落自动，不得钳成显式档。
+    const double tierRaw=ReadNumber(L"performanceTier",-1,-HUGE_VAL,HUGE_VAL);
+    params.tier=tierRaw==static_cast<double>(static_cast<int>(tierRaw))
+        &&capabilities::IsExplicitTier(static_cast<int>(tierRaw))?static_cast<int>(tierRaw):-1;
+    params.tierExplicit=capabilities::IsExplicitTier(params.tier);
+    params.capabilitiesInfo=DetectCapabilities();
+    const capabilities::Tier selected=params.tierExplicit
+        ?static_cast<capabilities::Tier>(params.tier):capabilities::Recommend(params.capabilitiesInfo);
+    wchar_t rateProbe[8]{};
+    GetPrivateProfileStringW(L"vignette",L"blurRenderRate",L"",rateProbe,8,configFile.c_str());
+    // 显式写的 blurRenderRate 永远赢；缺省时按档位取默认，未识别档位回落引擎默认。
+    params.blurRenderRate=rateProbe[0]
+        ?blur_snapshot::ResolveRenderRate(ReadNumber(L"blurRenderRate",-2,-HUGE_VAL,HUGE_VAL),legacyMode)
+        :static_cast<blur_snapshot::RenderRate>(capabilities::TierRate(selected));
+    WriteCapabilitiesFile(params.capabilitiesInfo,
+        params.tierExplicit?params.tier:static_cast<int>(selected),params.tierExplicit);
     params.blurRadius=ReadNumber(L"blurRadius",12,0,48);
     params.saturationEnabled=ReadNumber(L"saturationEnabled",0,0,1)==1;
     params.saturation=ReadNumber(L"saturation",40,0,100);

@@ -25,6 +25,24 @@ int main() {
     WritePrivateProfileStringW(L"vignette",L"tintColor",L"bogus",configFile.c_str());Load();
     check(params.curve==3&&!params.customTint,"invalid hex tint falls back to preset");
     WritePrivateProfileStringW(L"vignette",L"tintColor",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"0",configFile.c_str());Load();
+    check(params.tierExplicit&&params.tier==0&&params.blurRenderRate==blur_snapshot::RenderRate::Hz15,"explicit quiet tier selects its default rate");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"2",configFile.c_str());Load();
+    check(params.blurRenderRate==blur_snapshot::RenderRate::Hz60,"explicit quality tier selects its default rate");
+    WritePrivateProfileStringW(L"vignette",L"blurRenderRate",L"90",configFile.c_str());Load();
+    check(params.blurRenderRate==blur_snapshot::RenderRate::Hz90,"explicit rate wins over tier default");
+    {
+        std::wstring reportFile=configFile;
+        const size_t slash=reportFile.find_last_of(L'\\');
+        reportFile=slash==std::wstring::npos?std::wstring(L"capabilities.ini"):reportFile.substr(0,slash)+L"\\capabilities.ini";
+        check(GetFileAttributesW(reportFile.c_str())!=INVALID_FILE_ATTRIBUTES,"capabilities report sits beside settings");
+    }
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"-1",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"blurRenderRate",L"",configFile.c_str());Load();
+    check(params.tier==-1&&!params.tierExplicit,"auto tier keeps override off");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"7",configFile.c_str());Load();
+    check(params.tier==-1&&!params.tierExplicit,"out-of-range tier falls back to auto");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"",configFile.c_str());
     for(const wchar_t* value:{L"NaN",L"inf",L"invalid"}) {
         WritePrivateProfileStringW(L"vignette",L"saturation",value,configFile.c_str());Load();check(params.saturation==40,"invalid saturation safely falls back");
     }
