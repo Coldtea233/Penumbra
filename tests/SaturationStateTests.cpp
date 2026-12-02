@@ -43,6 +43,17 @@ int main() {
     WritePrivateProfileStringW(L"vignette",L"performanceTier",L"7",configFile.c_str());Load();
     check(params.tier==-1&&!params.tierExplicit,"out-of-range tier falls back to auto");
     WritePrivateProfileStringW(L"vignette",L"performanceTier",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"1",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleApps",L"Code.EXE; notepad ,,wechat",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"hotkeyPause",L"Ctrl+Alt+P",configFile.c_str());Load();
+    check(params.ruleMode==1&&params.rules.size()==3&&params.rules[0]==L"code"
+        &&params.rules[1]==L"notepad"&&params.rules[2]==L"wechat","rule list parses and normalizes");
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"9",configFile.c_str());Load();
+    check(params.ruleMode==0,"out-of-range rule mode falls back to off");
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleApps",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"hotkeyPause",L"",configFile.c_str());Load();
+    check(params.ruleMode==0&&params.rules.empty()&&params.hotkeyPause.empty(),"rule keys clear safely");
     for(const wchar_t* value:{L"NaN",L"inf",L"invalid"}) {
         WritePrivateProfileStringW(L"vignette",L"saturation",value,configFile.c_str());Load();check(params.saturation==40,"invalid saturation safely falls back");
     }

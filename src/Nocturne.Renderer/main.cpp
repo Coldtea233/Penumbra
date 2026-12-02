@@ -31,6 +31,8 @@
 #include "wallpaper_layer.h"
 #include "render_budget.h"
 #include "vignette_pixels.h"
+#include "app_rules.h"
+#include "hotkey_parse.h"
 #include "icon_mask.h"
 #include "icon_glyph.h"
 
@@ -47,6 +49,9 @@ struct Params {
     bool primary=false, darkenIcons=false, focusOnly=false, blurEnabled=false, saturationEnabled=false;
     int tier=-1;                      // -1 自动，0..2 显式档位
     bool tierExplicit=false;
+    int ruleMode=0;                   // app_rules::Mode
+    std::vector<std::wstring> rules;
+    std::wstring hotkeyPause;         // 原文，注册时解析；空串=未配置
     capabilities::Info capabilitiesInfo;
     blur_snapshot::RenderRate blurRenderRate=blur_snapshot::DefaultRenderRate;
     int animationDurationMs=static_cast<int>(focus_animation::Transition::FullDurationMs(focus_animation::Speed::Balanced));
@@ -314,8 +319,44 @@ void WriteCapabilitiesFile(const capabilities::Info& info,int tier,bool explicit
     WriteIntSetting(file.c_str(),L"selected",tier);
     WriteIntSetting(file.c_str(),L"override",explicitTier?1:0);
 }
+// 规则闸门只在整个窗口状态更新入口处生效；默认关闭时不产生任何额外进程查询。
+bool ForegroundProcessName(wchar_t* buffer,unsigned length) {
+    buffer[0]=0;
+    HWND foreground=GetForegroundWindow();
+    if(!foreground) return false;
+    DWORD pid=0; GetWindowThreadProcessId(GetAncestor(foreground,GA_ROOT),&pid);
+    if(!pid) return false;
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if(!process) return false;
+    wchar_t path[32768]{}; DWORD size=32768;
+    bool named=false;
+    if(QueryFullProcessImageNameW(process,0,path,&size)) {
+        const wchar_t* file=wcsrchr(path,L'\\'); file=file?file+1:path;
+        wcsncpy(buffer,file,length-1);
+        buffer[length-1]=0;
+        named=buffer[0]!=0;
+    }
+    CloseHandle(process);
+    return named;
+}
+bool RuleAllowsForeground() {
+    if(params.ruleMode==app_rules::Off) return true;
+    wchar_t name[128]{};
+    ForegroundProcessName(name,128);
+    return app_rules::Allows(params.ruleMode,params.rules,name);
+}
+void ApplyHotkeys() {
+    static bool registered=false;
+    if(registered) { UnregisterHotKey(controller,1); registered=false; }
+    if(!controller||params.hotkeyPause.empty()) return;
+    hotkey_config::Hotkey parsed;
+    if(hotkey_config::Parse(params.hotkeyPause.c_str(),parsed)
+        &&RegisterHotKey(controller,1,parsed.modifiers,parsed.key)) { registered=true; return; }
+    Status((std::wstring(L"热键注册失败：")+params.hotkeyPause+L"，可能已被其他程序占用").c_str());
+}
 void Load() {
-    params.opacity=ReadNumber(L"opacity",.68,0,1); params.radius=ReadNumber(L"radius",.48,.05,1.5);
+    params.opacity=ReadNumber(L"opacity",.68,0,1);
+    params.radius=ReadNumber(L"radius",.48,.05,1.5);
     params.feather=ReadNumber(L"feather",.65,.05,1.5); params.shape=ReadNumber(L"shape",1,.3,2.5);
     params.cx=ReadNumber(L"centerX",.5,0,1); params.cy=ReadNumber(L"centerY",.5,0,1);
     params.tint=(int)ReadNumber(L"tint",0,0,2);
@@ -349,6 +390,18 @@ void Load() {
         :static_cast<blur_snapshot::RenderRate>(capabilities::TierRate(selected));
     WriteCapabilitiesFile(params.capabilitiesInfo,
         params.tierExplicit?params.tier:static_cast<int>(selected),params.tierExplicit);
+    // 按应用规则与热键：语义见 app_rules.h；非法档位值一律回落关闭，不得钳成显式档。
+    const double ruleRaw=ReadNumber(L"ruleMode",0,-HUGE_VAL,HUGE_VAL);
+    params.ruleMode=ruleRaw==static_cast<double>(static_cast<int>(ruleRaw))
+        &&static_cast<int>(ruleRaw)>=0&&static_cast<int>(ruleRaw)<app_rules::ModeCount
+        ?static_cast<int>(ruleRaw):0;
+    wchar_t apps[1024]{};
+    GetPrivateProfileStringW(L"vignette",L"ruleApps",L"",apps,1024,configFile.c_str());
+    app_rules::ParseList(apps,params.rules);
+    wchar_t hotkey[64]{};
+    GetPrivateProfileStringW(L"vignette",L"hotkeyPause",L"",hotkey,64,configFile.c_str());
+    params.hotkeyPause=hotkey;
+    ApplyHotkeys();
     params.blurRadius=ReadNumber(L"blurRadius",12,0,48);
     params.saturationEnabled=ReadNumber(L"saturationEnabled",0,0,1)==1;
     params.saturation=ReadNumber(L"saturation",40,0,100);
@@ -1371,6 +1424,13 @@ void UpdateWindowState() {
     TraceWindowState("windows");
     if(paused) return;
     if(!params.focusOnly&&!params.blurEnabled&&!params.saturationEnabled) return;
+    // 规则闸门：命中黑名单或未命中白名单时，所有效果回到隐藏目标。
+    if(!RuleAllowsForeground()) {
+        if(params.focusOnly) SetVisibility(false);
+        SetBlurVisibility(false);
+        SetColorVisibility(false);
+        return;
+    }
     const auto state=ReadWindowState(GetForegroundWindow());
     bool hasWindows=state.hasWindows;
     ForegroundKind kind=state.kind;
@@ -1390,7 +1450,8 @@ void QueueOnce(UINT message,bool& pending) {
 void ResumeVignetteAfterIconCapture() {
     if(!waitingForInitialIconMask) return;
     waitingForInitialIconMask=false;
-    SetVisibility(params.opacity>0&&(!params.focusOnly||HasApplicationWindow()),params.focusOnly);
+    SetVisibility(params.opacity>0&&(!params.focusOnly||HasApplicationWindow())
+        &&RuleAllowsForeground(),params.focusOnly);
 }
 void ApplyCapturedIcons() {
     if(!readyIconCapture||animationTimerArmed) return;
@@ -1459,7 +1520,8 @@ bool Rebuild() {
     // Prewarm at apply/startup even when the desktop currently has focus. A
     // later fully-hidden -> app transition has exactly the same path as a reversal.
     if(params.opacity>0) for(auto& s:surfaces) if(!Render(s,0)) { FailTransition(); return false; }
-    bool visible=!waitingForInitialIconMask&&params.opacity>0&&(!params.focusOnly||HasApplicationWindow());
+    bool visible=!waitingForInitialIconMask&&params.opacity>0&&(!params.focusOnly||HasApplicationWindow())
+        &&RuleAllowsForeground();
     TraceWindowState("rebuild");
     SetVisibility(visible,params.focusOnly);
     if(!transition.Target()&&visible) return false;
@@ -1734,6 +1796,10 @@ LRESULT CALLBACK ControllerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(!PositionBlurSurfaces()) FailBlur(false);
         }
         return 0;
+    case WM_HOTKEY:
+        // 与托盘暂停同一语义：复用 Rebuild 的暂停/恢复路径，不新增状态。
+        if(wp==1) { paused=!paused; Rebuild(); }
+        return 0;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION: if(wp) PostQuitMessage(0); return 0;
     case WM_CLOSE: PostQuitMessage(0); return 0;
@@ -1915,6 +1981,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int) {
     // A stalled Explorer may still be painting. Quit without joining the worker.
     if(iconCaptureThread) CloseHandle(iconCaptureThread);
     Clear(); ReleaseIconMaskShare(); blurEngine.reset(); trayIcon.Reset();
+    UnregisterHotKey(controller,1);
     if(blurSnapshotThread) CloseHandle(blurSnapshotThread);
     DestroyWindow(controller); CloseHandle(stopEvent); CloseHandle(reloadEvent); CloseHandle(appliedEvent); CloseHandle(mutex); return 0;
 }
