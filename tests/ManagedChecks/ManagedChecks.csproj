@@ -15,4 +15,9 @@
     <Compile Include="../../src/Nocturne.UI/SettingsInstance.cs" Link="SettingsInstance.cs" />
     <Compile Include="../../src/Nocturne.UI/PresetData.cs" Link="PresetData.cs" />
   </ItemGroup>
+  <!-- 共享渲染核心由 build.ps1 编到 tests/bin；此处带入输出目录供 P/Invoke 测试。 -->
+  <Target Name="CopyCoreLibrary" AfterTargets="Build">
+    <Copy SourceFiles="../../tests/bin/Nocturne.Core.dll" DestinationFolder="$(OutputPath)"
+          Condition="Exists('../../tests/bin/Nocturne.Core.dll')" />
+  </Target>
 </Project>

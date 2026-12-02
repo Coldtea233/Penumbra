@@ -26,6 +26,15 @@ try {
     if ($LASTEXITCODE) { throw '原生程序编译失败' }
     Remove-Item -LiteralPath renderer.res
 } finally { Pop-Location }
+# 共享渲染核心：与后台同一份头文件实现的 C ABI，供设置预览 P/Invoke 调用。
+Push-Location (Join-Path $projectRoot 'src\Nocturne.Core')
+try {
+    & (Join-Path $Toolchain 'bin\x86_64-w64-mingw32-clang++.exe') Nocturne.Core.cpp -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -shared -static-libstdc++ -static-libgcc -s -o (Join-Path $appDirectory 'Nocturne.Core.dll')
+    if ($LASTEXITCODE) { throw '共享渲染核心编译失败' }
+} finally { Pop-Location }
+$testDirectory = Join-Path $projectRoot 'tests\bin'
+New-Item -ItemType Directory -Force -Path $testDirectory | Out-Null
+Copy-Item (Join-Path $appDirectory 'Nocturne.Core.dll') $testDirectory
 $penumbraPreviousGcServer=$env:DOTNET_gcServer
 $env:DOTNET_gcServer='0'
 try {
