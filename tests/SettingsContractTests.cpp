@@ -9,9 +9,15 @@
 int main() {
     unsigned checks=0,failures=0;
     auto check=[&](bool good,const char* name){checks++;if(!good){failures++;std::printf("FAIL %s\n",name);}};
-    wchar_t source[32768],resolved[32768],dest[32768],destName[128];
-    swprintf(source,32768,L"tests\\fixtures\\settings-contract.ini");
-    swprintf(destName,128,L"tests\\bin\\ContractSettings-%lu.ini",GetCurrentProcessId());
+    // 夹具与沙盒一律按测试可执行文件自身路径解析（tests\bin\..），不依赖调用方工作目录。
+    wchar_t exePath[32768],exeDir[32768];
+    GetModuleFileNameW(nullptr,exePath,32768);
+    wchar_t* slash=std::wcsrchr(exePath,L'\\');
+    if(slash) *slash=L'\0';
+    std::swprintf(exeDir,32768,L"%ls",exePath);
+    wchar_t source[32768],resolved[32768],dest[32768],destName[32768];
+    std::swprintf(source,32768,L"%ls\\..\\fixtures\\settings-contract.ini",exeDir);
+    std::swprintf(destName,32768,L"%ls\\ContractSettings-%lu.ini",exeDir,GetCurrentProcessId());
     GetFullPathNameW(source,32768,resolved,nullptr);
     GetFullPathNameW(destName,32768,dest,nullptr);
     // 拷贝到测试沙盒再解析：Load 会写 capabilities.ini 等伴随文件，不得污染夹具目录。
