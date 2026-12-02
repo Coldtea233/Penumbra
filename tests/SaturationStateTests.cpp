@@ -19,6 +19,12 @@ int main() {
     WritePrivateProfileStringW(L"vignette",L"saturationEnabled",L"1",configFile.c_str());
     WritePrivateProfileStringW(L"vignette",L"saturation",L"25",configFile.c_str());Load();
     check(params.saturationEnabled&&params.saturation==25,"color settings load");
+    WritePrivateProfileStringW(L"vignette",L"vignetteCurve",L"3",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"#0E1628",configFile.c_str());Load();
+    check(params.curve==3&&params.customTint&&params.customR==14&&params.customG==22&&params.customB==40,"curve and hex tint load");
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"bogus",configFile.c_str());Load();
+    check(params.curve==3&&!params.customTint,"invalid hex tint falls back to preset");
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"",configFile.c_str());
     for(const wchar_t* value:{L"NaN",L"inf",L"invalid"}) {
         WritePrivateProfileStringW(L"vignette",L"saturation",value,configFile.c_str());Load();check(params.saturation==40,"invalid saturation safely falls back");
     }

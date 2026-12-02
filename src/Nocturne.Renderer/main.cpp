@@ -40,7 +40,9 @@ constexpr UINT BlurBoundsMessage=WM_APP+5, BlurRadiusMessage=WM_APP+6;
 constexpr UINT ColorValueMessage=WM_APP+7, ColorHostMessage=WM_APP+8;
 struct Params {
     double opacity=.68, radius=.48, feather=.65, shape=1, cx=.5, cy=.5, blurRadius=12, saturation=40;
-    int tint=0;
+    int tint=0, curve=vignette_curve::SmoothStep;
+    bool customTint=false;
+    unsigned char customR=0,customG=0,customB=0;
     bool primary=false, darkenIcons=false, focusOnly=false, blurEnabled=false, saturationEnabled=false;
     blur_snapshot::RenderRate blurRenderRate=blur_snapshot::DefaultRenderRate;
     int animationDurationMs=static_cast<int>(focus_animation::Transition::FullDurationMs(focus_animation::Speed::Balanced));
@@ -221,11 +223,34 @@ double ReadNumber(const wchar_t* key,double fallback,double low,double high) {
     double value=wcstod(buffer,&end);
     return end!=buffer && *end==0 && std::isfinite(value) ? std::clamp(value,low,high) : fallback;
 }
+bool ParseHexColor(const wchar_t* text,unsigned char& red,unsigned char& green,unsigned char& blue) {
+    if(!text) return false;
+    if(*text==L'#') ++text;
+    unsigned char bytes[3]{};
+    for(int i=0;i<3;++i) {
+        int high=-1,low=-1;
+        for(int bit=0;bit<2;++bit) {
+            wchar_t c=text[i*2+bit];
+            int digit=c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:c>=L'A'&&c<=L'F'?c-L'A'+10:-1;
+            if(digit<0) return false;
+            if(bit==0) high=digit; else low=digit;
+        }
+        bytes[i]=static_cast<unsigned char>((high<<4)|low);
+    }
+    if(text[6]!=0) return false;
+    red=bytes[0];green=bytes[1];blue=bytes[2];
+    return true;
+}
 void Load() {
     params.opacity=ReadNumber(L"opacity",.68,0,1); params.radius=ReadNumber(L"radius",.48,.05,1.5);
     params.feather=ReadNumber(L"feather",.65,.05,1.5); params.shape=ReadNumber(L"shape",1,.3,2.5);
     params.cx=ReadNumber(L"centerX",.5,0,1); params.cy=ReadNumber(L"centerY",.5,0,1);
-    params.tint=(int)ReadNumber(L"tint",0,0,2); params.primary=ReadNumber(L"primaryOnly",0,0,1)==1;
+    params.tint=(int)ReadNumber(L"tint",0,0,2);
+    params.curve=(int)ReadNumber(L"vignetteCurve",vignette_curve::SmoothStep,0,vignette_curve::Count-1);
+    wchar_t color[16]{};
+    GetPrivateProfileStringW(L"vignette",L"tintColor",L"",color,16,configFile.c_str());
+    params.customTint=ParseHexColor(color,params.customR,params.customG,params.customB);
+    params.primary=ReadNumber(L"primaryOnly",0,0,1)==1;
     params.darkenIcons=ReadNumber(L"darkenIcons",0,0,1)==1;
     params.focusOnly=ReadNumber(L"focusOnly",0,0,1)==1;
     auto vignetteSpeed=static_cast<focus_animation::Speed>(static_cast<int>(ReadNumber(L"vignetteSpeed",static_cast<int>(focus_animation::Speed::Balanced),0,2)));
