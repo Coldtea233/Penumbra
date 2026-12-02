@@ -181,6 +181,9 @@ public sealed partial class MainWindow : Window
         AnimationSpeedSlider.Value = (int)s.VignetteSpeed;
         CurveCombo.SelectedIndex = (int)s.Curve;
         TierCombo.SelectedIndex = (int)s.Tier + 1;
+        RuleModeCombo.SelectedIndex = (int)s.RuleMode;
+        RuleAppsBox.Text = s.RuleApps;
+        HotkeyBox.Text = s.HotkeyPause;
         TintColorBox.Text = s.TintColor ?? string.Empty;
         animationDurations = s.AnimationDurations;
         BlurEnabledCheckBox.IsOn = s.BlurEnabled;
@@ -208,7 +211,9 @@ public sealed partial class MainWindow : Window
             SaturationSlider.Value,
             (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value,
             (VignetteCurve)Math.Clamp(CurveCombo.SelectedIndex, 0, 4), NormalizedTint(),
-            (PerformanceTier)Math.Clamp(TierCombo.SelectedIndex - 1, -1, 2))
+            (PerformanceTier)Math.Clamp(TierCombo.SelectedIndex - 1, -1, 2),
+            (AppRuleMode)Math.Clamp(RuleModeCombo.SelectedIndex, 0, 2),
+            Settings.NormalizeApps(RuleAppsBox.Text), HotkeyBox.Text.Trim())
         {
             AnimationDurations = animationDurations,
             BlurRenderRate = SelectedBlurRate

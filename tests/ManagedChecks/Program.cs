@@ -231,5 +231,12 @@ Check(Settings.Parse(["performanceTier=2"]).Tier == PerformanceTier.Quality, "ex
 Check(Settings.Parse(["performanceTier=-1"]).Tier == PerformanceTier.Auto, "auto tier parses");
 Check(Settings.Parse(["performanceTier=7"]).Tier == PerformanceTier.Auto, "unknown tier falls back to auto");
 Check(Settings.Parse(["performanceTier=1.5"]).Tier == PerformanceTier.Auto, "fractional tier falls back to auto");
+var ruled = defaults with { RuleMode = AppRuleMode.Blacklist, RuleApps = "code;notepad;wechat", HotkeyPause = "Ctrl+Alt+P" };
+var ruledParsed = Settings.Parse(ruled.Serialize().Split('\n'));
+Check(ruledParsed == ruled, "app rules and hotkey round-trip");
+Check(Settings.Parse(["ruleApps=Code.EXE; notepad ,,WeChat"]).RuleApps == "code;notepad;wechat", "raw rule text parses normalized");
+Check(ruled.Serialize().Contains("ruleApps=code;notepad;wechat"), "rule apps serialize normalized");
+Check(Settings.Parse(["ruleMode=9"]).RuleMode == AppRuleMode.Off, "unknown rule mode falls back to off");
+Check(Settings.Parse(["ruleApps=,,;"]).RuleApps == "", "empty rule list normalizes to empty");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

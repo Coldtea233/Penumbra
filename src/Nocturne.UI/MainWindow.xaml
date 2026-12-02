@@ -206,6 +206,11 @@
           <ComboBox x:Name="TierCombo" Header="性能档" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
             <ComboBoxItem Content="自动（按设备推荐）"/><ComboBoxItem Content="安静"/><ComboBoxItem Content="均衡"/><ComboBoxItem Content="画质"/>
           </ComboBox>
+          <ComboBox x:Name="RuleModeCombo" Header="按应用规则" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="关闭"/><ComboBoxItem Content="黑名单（命中时隐藏）"/><ComboBoxItem Content="白名单（仅命中时显示）"/>
+          </ComboBox>
+          <TextBox x:Name="RuleAppsBox" Header="进程名（分号或逗号分隔，可带 .exe）" PlaceholderText="code.exe; game.exe" TextChanged="TintColor_Changed"/>
+          <TextBox x:Name="HotkeyBox" Header="暂停/恢复热键（留空关闭）" PlaceholderText="Ctrl+Alt+P" TextChanged="TintColor_Changed"/>
           <CheckBox x:Name="DarkenIconsCheckBox" Content="压暗桌面图标" Checked="IconOption_Changed" Unchecked="IconOption_Changed"/>
           <StackPanel Spacing="6" Margin="0,4,0,0">
             <CheckBox x:Name="FocusOnlyCheckBox" Content="仅在有窗口时淡入暗角"/>

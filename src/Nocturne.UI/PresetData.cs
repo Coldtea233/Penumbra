@@ -34,6 +34,9 @@ internal static class PresetData
         text += "    \"vignetteBalancedMs\": " + settings.AnimationDurations.Balanced + ",\n";
         text += "    \"vignetteElegantMs\": " + settings.AnimationDurations.Elegant + ",\n";
         text += "    \"performanceTier\": " + (int)settings.Tier + ",\n";
+        text += "    \"ruleMode\": " + (int)settings.RuleMode + ",\n";
+        text += "    \"ruleApps\": " + Quote(Settings.NormalizeApps(settings.RuleApps)) + ",\n";
+        text += "    \"hotkeyPause\": " + Quote(settings.HotkeyPause) + ",\n";
         return text + "]\n";
     }
 
