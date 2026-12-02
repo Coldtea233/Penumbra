@@ -54,6 +54,16 @@ internal static class RendererClient
         Process.Start(new ProcessStartInfo(ExePath) { UseShellExecute = false })
             ?? throw new InvalidOperationException("无法启动桌面后台。");
 
+    // 后台已在运行时优先走重载信号：不重启进程、不重建桌面表面。
+    internal static bool IsControllerRunning() => FindWindow(ControllerClass, null) != IntPtr.Zero;
+
+    internal static async Task<bool> ReloadAsync(TimeSpan timeout)
+    {
+        try { using var reload = EventWaitHandle.OpenExisting(@"Local\Nocturne.Reload.v1"); reload.Set(); }
+        catch (WaitHandleCannotBeOpenedException) { return false; }
+        return await WaitForAppliedAsync(timeout);
+    }
+
     // 等待后台确认应用完成（Local\Nocturne.Applied.v1），语义与原实现一致：先建再 Reset。
     internal static async Task<bool> WaitForAppliedAsync(TimeSpan timeout)
     {

@@ -1493,6 +1493,38 @@ void FinishIconCapture() {
     iconCaptureDeadline=0;
     if(iconsDirty&&!paused&&!params.darkenIcons&&controller) SetTimer(controller,5,350,nullptr);
 }
+// 增量重载判定：结构类字段（哪些表面存在、以什么节奏采样）变化必须走完整
+// Rebuild；其余全部是像素级参数，增量路径重画位图即可。
+constexpr bool CanIncrementalReload(const Params& before,const Params& after) {
+    if(before.focusOnly!=after.focusOnly) return false;
+    if(before.darkenIcons!=after.darkenIcons) return false;
+    if(before.blurEnabled!=after.blurEnabled) return false;
+    if(before.saturationEnabled!=after.saturationEnabled) return false;
+    if(before.blurRenderRate!=after.blurRenderRate) return false;
+    return true;
+}
+bool IncrementalReload(const Params& before) {
+    if(paused||!CanIncrementalReload(before,params)||surfaces.empty()) return false;
+    const BYTE alpha=transition.Target()?255:0;
+    for(auto& s:surfaces) if(!Render(s,alpha)) return false;
+    if(before.blurRadius!=params.blurRadius) {
+        if(!RefreshBlurLayers()) return false;
+        StartBlurSnapshot();
+    }
+    if(before.saturation!=params.saturation) {
+        if(!RefreshColorLayers()) return false;
+    }
+    TraceWindowState("reload-incremental");
+    // Status 同时确认 applied 事件：设置界面等待此信号判定应用完成。
+    Status(L"参数已增量应用 · 桌面表面未重建");
+    return true;
+}
+bool Rebuild();   // 完整重建：见下方定义；增量失败时的唯一回退路径。
+void ReloadAndApply() {
+    const Params before=params;
+    Load();
+    if(!IncrementalReload(before)) Rebuild();
+}
 bool Rebuild() {
     CancelIconCapture();
     Clear(); transition.Reset(false);
@@ -1573,7 +1605,7 @@ void Menu() {
     POINT p; GetCursorPos(&p); SetForegroundWindow(controller);
     UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,controller,nullptr); DestroyMenu(menu);
     if(command==SettingsId) OpenSettings();
-    if(command==ReloadId) { Load(); Rebuild(); }
+    if(command==ReloadId) { ReloadAndApply(); }
     if(command==PauseId) { paused=!paused; Rebuild(); }
     if(command==ExitId) PostQuitMessage(0);
     PostMessageW(controller,WM_NULL,0,0);
@@ -1885,7 +1917,7 @@ bool DispatchWork(DWORD timeout=INFINITE) {
     }
     DWORD wait=MsgWaitForMultipleObjectsEx(count,events,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     if(wait==WAIT_OBJECT_0||wait==WAIT_FAILED) return false;
-    if(wait==WAIT_OBJECT_0+1) { paused=false; Load(); Rebuild(); }
+    if(wait==WAIT_OBJECT_0+1) { paused=false; ReloadAndApply(); }
     if(darkIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+darkIndex) AdvanceAnimation();
     if(blurIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+blurIndex) FinishBlurAnimation();
     if(previewIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+previewIndex) EndBlurRadiusPreview();

@@ -947,6 +947,13 @@ public sealed partial class MainWindow : Window
             s.Save();
             if (StartupToggle.IsEnabled)
                 PresentStartupStatus(await AppDistribution.SetStartupAsync(StartupToggle.IsOn, RendererClient.ExePath));
+            if (RendererClient.IsControllerRunning() && await RendererClient.ReloadAsync(TimeSpan.FromSeconds(12)))
+            {
+                DrawPreview(s);
+                StatusText.Text = RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。";
+                if (previewError is not null) StatusText.Text += " · 预览未刷新";
+                return;
+            }
             StatusText.Text = "正在启动桌面效果…";
             await RendererClient.StopAndWaitExitAsync(updateCancellation.Token);
             using var process = RendererClient.Launch();
