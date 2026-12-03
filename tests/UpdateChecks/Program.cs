@@ -49,7 +49,7 @@ foreach (string version in new[] { "v1.8.1", "1.8.1", "V1.8.1", "v1.8.1+build", 
         Check(result.Message == "当前版本已为最新发行版", "latest release uses the requested status wording");
 }
 Check((await Fixture(Release("v1.8.1"), current: "v1.8.1")).Message == "当前版本已为最新发行版", "displayed v prefix still compares correctly");
-Check((await Fixture(Release("v1.9.0"), current: "1.10.0")).State == UpdateState.Current, "numeric, not lexical comparison");
+Check((await Fixture(Release("v1.9.0"), current: "1.11.0")).State == UpdateState.Current, "numeric, not lexical comparison");
 foreach (string version in new[] { "", "v", "1.8", "1.8.2.0", "1.8.2-beta.1", "1.8.-1", "01.8.2", "1..2", "999999999999.0.0", "1.8.2/../../evil", "https://example.org", " v1.8.2", "v1.8.2 " })
     Check((await Fixture(Release(version))).State == UpdateState.Failed, "invalid tag safely rejected " + version);
 Check((await Fixture(Release("v9.0.0", draft: true))).State == UpdateState.Failed, "drafts never offered");

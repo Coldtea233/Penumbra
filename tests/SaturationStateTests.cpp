@@ -19,6 +19,56 @@ int main() {
     WritePrivateProfileStringW(L"vignette",L"saturationEnabled",L"1",configFile.c_str());
     WritePrivateProfileStringW(L"vignette",L"saturation",L"25",configFile.c_str());Load();
     check(params.saturationEnabled&&params.saturation==25,"color settings load");
+    WritePrivateProfileStringW(L"vignette",L"vignetteCurve",L"3",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"#0E1628",configFile.c_str());Load();
+    check(params.curve==3&&params.customTint&&params.customR==14&&params.customG==22&&params.customB==40,"curve and hex tint load");
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"bogus",configFile.c_str());Load();
+    check(params.curve==3&&!params.customTint,"invalid hex tint falls back to preset");
+    WritePrivateProfileStringW(L"vignette",L"tintColor",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"0",configFile.c_str());Load();
+    check(params.tierExplicit&&params.tier==0&&params.blurRenderRate==blur_snapshot::RenderRate::Hz15,"explicit quiet tier selects its default rate");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"2",configFile.c_str());Load();
+    check(params.blurRenderRate==blur_snapshot::RenderRate::Hz60,"explicit quality tier selects its default rate");
+    WritePrivateProfileStringW(L"vignette",L"blurRenderRate",L"90",configFile.c_str());Load();
+    check(params.blurRenderRate==blur_snapshot::RenderRate::Hz90,"explicit rate wins over tier default");
+    {
+        std::wstring reportFile=configFile;
+        const size_t slash=reportFile.find_last_of(L'\\');
+        reportFile=slash==std::wstring::npos?std::wstring(L"capabilities.ini"):reportFile.substr(0,slash)+L"\\capabilities.ini";
+        check(GetFileAttributesW(reportFile.c_str())!=INVALID_FILE_ATTRIBUTES,"capabilities report sits beside settings");
+    }
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"-1",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"blurRenderRate",L"",configFile.c_str());Load();
+    check(params.tier==-1&&!params.tierExplicit,"auto tier keeps override off");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"7",configFile.c_str());Load();
+    check(params.tier==-1&&!params.tierExplicit,"out-of-range tier falls back to auto");
+    WritePrivateProfileStringW(L"vignette",L"performanceTier",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"1",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleApps",L"Code.EXE; notepad ,,wechat",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"hotkeyPause",L"Ctrl+Alt+P",configFile.c_str());Load();
+    check(params.ruleMode==1&&params.rules.size()==3&&params.rules[0]==L"code"
+        &&params.rules[1]==L"notepad"&&params.rules[2]==L"wechat","rule list parses and normalizes");
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"9",configFile.c_str());Load();
+    check(params.ruleMode==0,"out-of-range rule mode falls back to off");
+    WritePrivateProfileStringW(L"vignette",L"ruleMode",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"ruleApps",L"",configFile.c_str());
+    WritePrivateProfileStringW(L"vignette",L"hotkeyPause",L"",configFile.c_str());Load();
+    check(params.ruleMode==0&&params.rules.empty()&&params.hotkeyPause.empty(),"rule keys clear safely");
+    {
+        const Params base;
+        Params same=base;
+        check(CanIncrementalReload(base,same),"identical params reload incrementally");
+        Params cosmetic=base; cosmetic.opacity=.5; cosmetic.curve=2; cosmetic.blurRadius=24; cosmetic.saturation=25;
+        check(CanIncrementalReload(base,cosmetic),"pixel-level param changes reload incrementally");
+        Params structural=base;
+        for(bool* flag:{&structural.focusOnly,&structural.darkenIcons,&structural.blurEnabled,&structural.saturationEnabled}) {
+            *flag=!*flag;
+            check(!CanIncrementalReload(base,structural),"visibility-structural change forces rebuild");
+            *flag=!*flag;
+        }
+        structural.blurRenderRate=blur_snapshot::RenderRate::Hz60;
+        check(!CanIncrementalReload(base,structural),"render rate change forces rebuild");
+    }
     for(const wchar_t* value:{L"NaN",L"inf",L"invalid"}) {
         WritePrivateProfileStringW(L"vignette",L"saturation",value,configFile.c_str());Load();check(params.saturation==40,"invalid saturation safely falls back");
     }

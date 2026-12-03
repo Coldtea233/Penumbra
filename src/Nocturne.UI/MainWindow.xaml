@@ -22,7 +22,7 @@
             <Border x:Name="PreviewCard" HorizontalAlignment="Left" CornerRadius="{StaticResource CardCornerRadius}" BorderBrush="#30FFFFFF" BorderThickness="1" Background="#FF111111">
               <Grid Height="240" x:Name="PreviewHost">
                 <Canvas x:Name="PreviewCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-                <TextBlock x:Name="PreviewEmpty" Text="正在刷新壁纸…" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="PreviewEmpty" Text="正在刷新壁纸…" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="24,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </Grid>
             </Border>
           </Grid>
@@ -190,9 +190,27 @@
           <ComboBox x:Name="TintCombo" Header="暗角色调" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
             <ComboBoxItem Content="碳黑"/><ComboBoxItem Content="墨蓝"/><ComboBoxItem Content="暖黑"/>
           </ComboBox>
+          <TextBox x:Name="TintColorBox" Header="自定义色调（#RRGGBB，留空则用上方预设）" PlaceholderText="#0E1628" TextChanged="TintColor_Changed"/>
+          <ComboBox x:Name="CurveCombo" Header="衰减曲线" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="平滑（默认）"/><ComboBoxItem Content="线性"/><ComboBoxItem Content="余弦"/><ComboBoxItem Content="高斯"/><ComboBoxItem Content="指数"/>
+          </ComboBox>
+          <TextBox x:Name="PresetNameBox" Header="预设名称" PlaceholderText="我的预设"/>
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="导出预设 (.td)" Click="ExportPreset_Click"/>
+            <Button Grid.Column="1" Content="导入预设" Click="ImportPreset_Click"/>
+          </Grid>
           <ComboBox x:Name="MonitorCombo" Header="屏幕范围" HorizontalAlignment="Stretch" SelectedIndex="0">
             <ComboBoxItem Content="所有屏幕 · 每屏独立暗角"/><ComboBoxItem Content="仅主屏幕"/>
           </ComboBox>
+          <ComboBox x:Name="TierCombo" Header="性能档" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="自动（按设备推荐）"/><ComboBoxItem Content="安静"/><ComboBoxItem Content="均衡"/><ComboBoxItem Content="画质"/>
+          </ComboBox>
+          <ComboBox x:Name="RuleModeCombo" Header="按应用规则" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DiscreteParameter_Changed">
+            <ComboBoxItem Content="关闭"/><ComboBoxItem Content="黑名单（命中时隐藏）"/><ComboBoxItem Content="白名单（仅命中时显示）"/>
+          </ComboBox>
+          <TextBox x:Name="RuleAppsBox" Header="进程名（分号或逗号分隔，可带 .exe）" PlaceholderText="code.exe; game.exe" TextChanged="TintColor_Changed"/>
+          <TextBox x:Name="HotkeyBox" Header="暂停/恢复热键（留空关闭）" PlaceholderText="Ctrl+Alt+P" TextChanged="TintColor_Changed"/>
           <CheckBox x:Name="DarkenIconsCheckBox" Content="压暗桌面图标" Checked="IconOption_Changed" Unchecked="IconOption_Changed"/>
           <StackPanel Spacing="6" Margin="0,4,0,0">
             <CheckBox x:Name="FocusOnlyCheckBox" Content="仅在有窗口时淡入暗角"/>

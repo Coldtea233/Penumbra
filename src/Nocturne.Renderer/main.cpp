@@ -23,6 +23,7 @@
 #include <atomic>
 #include <process.h>
 #include "focus_animation.h"
+#include "capabilities.h"
 #include "desktop_blur.h"
 #include "blur_snapshot.h"
 #include "blur_bounds.h"
@@ -30,6 +31,8 @@
 #include "wallpaper_layer.h"
 #include "render_budget.h"
 #include "vignette_pixels.h"
+#include "app_rules.h"
+#include "hotkey_parse.h"
 #include "icon_mask.h"
 #include "icon_glyph.h"
 
@@ -40,8 +43,16 @@ constexpr UINT BlurBoundsMessage=WM_APP+5, BlurRadiusMessage=WM_APP+6;
 constexpr UINT ColorValueMessage=WM_APP+7, ColorHostMessage=WM_APP+8;
 struct Params {
     double opacity=.68, radius=.48, feather=.65, shape=1, cx=.5, cy=.5, blurRadius=12, saturation=40;
-    int tint=0;
+    int tint=0, curve=vignette_curve::SmoothStep;
+    bool customTint=false;
+    unsigned char customR=0,customG=0,customB=0;
     bool primary=false, darkenIcons=false, focusOnly=false, blurEnabled=false, saturationEnabled=false;
+    int tier=-1;                      // -1 自动，0..2 显式档位
+    bool tierExplicit=false;
+    int ruleMode=0;                   // app_rules::Mode
+    std::vector<std::wstring> rules;
+    std::wstring hotkeyPause;         // 原文，注册时解析；空串=未配置
+    capabilities::Info capabilitiesInfo;
     blur_snapshot::RenderRate blurRenderRate=blur_snapshot::DefaultRenderRate;
     int animationDurationMs=static_cast<int>(focus_animation::Transition::FullDurationMs(focus_animation::Speed::Balanced));
 };
@@ -221,11 +232,139 @@ double ReadNumber(const wchar_t* key,double fallback,double low,double high) {
     double value=wcstod(buffer,&end);
     return end!=buffer && *end==0 && std::isfinite(value) ? std::clamp(value,low,high) : fallback;
 }
+bool ParseHexColor(const wchar_t* text,unsigned char& red,unsigned char& green,unsigned char& blue) {
+    if(!text) return false;
+    if(*text==L'#') ++text;
+    unsigned char bytes[3]{};
+    for(int i=0;i<3;++i) {
+        int high=-1,low=-1;
+        for(int bit=0;bit<2;++bit) {
+            wchar_t c=text[i*2+bit];
+            int digit=c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:c>=L'A'&&c<=L'F'?c-L'A'+10:-1;
+            if(digit<0) return false;
+            if(bit==0) high=digit; else low=digit;
+        }
+        bytes[i]=static_cast<unsigned char>((high<<4)|low);
+    }
+    if(text[6]!=0) return false;
+    red=bytes[0];green=bytes[1];blue=bytes[2];
+    return true;
+}
+// 启动与重载时各探测一次：只读注册表与显示设置，不创建窗口、不留轮询。
+struct MonitorScan {
+    int count=0;
+    UINT firstDpi=96;
+    bool mixed=false;
+    std::uint64_t pixels=0;
+    capabilities::Info* info=nullptr;
+    HRESULT(WINAPI* getDpi)(HMONITOR,UINT,UINT*,UINT*)=nullptr;
+};
+BOOL CALLBACK ScanMonitor(HMONITOR monitor,HDC,LPRECT,LPARAM data) {
+    auto& scan=*reinterpret_cast<MonitorScan*>(data);
+    MONITORINFOEXW details{}; details.cbSize=sizeof(details);
+    if(!GetMonitorInfoW(monitor,&details)) return TRUE;
+    const long width=details.rcMonitor.right-details.rcMonitor.left;
+    const long height=details.rcMonitor.bottom-details.rcMonitor.top;
+    if(width<=0||height<=0) return TRUE;
+    scan.pixels+=static_cast<std::uint64_t>(width)*static_cast<std::uint64_t>(height);
+    UINT x=96,y=96;
+    if(scan.getDpi&&scan.getDpi(monitor,0,&x,&y)==S_OK) {
+        if(scan.count>0&&x!=scan.firstDpi) scan.mixed=true;
+        if(scan.count==0) scan.firstDpi=x;
+    }
+    ++scan.count;
+    return TRUE;
+}
+capabilities::Info DetectCapabilities() {
+    capabilities::Info info;
+    using RtlGetVersionFn=LONG(WINAPI*)(OSVERSIONINFOW*);
+    auto rtl=reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlGetVersion"));
+    OSVERSIONINFOW version{sizeof(version)};
+    info.composition=rtl&&rtl(&version)==0&&version.dwBuildNumber>=22000;
+    info.transparency=desktop_blur::TransparencyAllowed();
+    MonitorScan scan;
+    scan.info=&info;
+    HMODULE shcore=LoadLibraryW(L"Shcore.dll");
+    if(shcore) scan.getDpi=reinterpret_cast<HRESULT(WINAPI*)(HMONITOR,UINT,UINT*,UINT*)>(
+        reinterpret_cast<void*>(GetProcAddress(shcore,"GetDpiForMonitor")));
+    EnumDisplayMonitors(nullptr,nullptr,ScanMonitor,reinterpret_cast<LPARAM>(&scan));
+    if(shcore) FreeLibrary(shcore);
+    info.monitors=scan.count>0?scan.count:1;
+    info.pixels=scan.pixels;
+    info.mixedDpi=scan.mixed;
+    DEVMODEW mode{}; mode.dmSize=sizeof(mode);
+    if(EnumDisplaySettingsExW(nullptr,ENUM_CURRENT_SETTINGS,&mode,0)&&mode.dmDisplayFrequency>1)
+        info.refreshHz=static_cast<int>(mode.dmDisplayFrequency);
+    return info;
+}
+void WriteIntSetting(const wchar_t* file,const wchar_t* key,int value) {
+    wchar_t text[16]{};
+    swprintf(text,16,L"%d",value);
+    WritePrivateProfileStringW(L"capabilities",key,text,file);
+}
+void WriteCapabilitiesFile(const capabilities::Info& info,int tier,bool explicitTier) {
+    // 与 settings.ini 同目录：设置界面按同一位置读取，测试沙盒也天然隔离。
+    const size_t slash=configFile.find_last_of(L'\\');
+    const std::wstring directory=slash==std::wstring::npos?configFile:configFile.substr(0,slash);
+    const std::wstring file=directory+L"\\capabilities.ini";
+    WriteIntSetting(file.c_str(),L"composition",info.composition?1:0);
+    WriteIntSetting(file.c_str(),L"transparency",info.transparency?1:0);
+    WriteIntSetting(file.c_str(),L"monitors",info.monitors);
+    WriteIntSetting(file.c_str(),L"refreshHz",info.refreshHz);
+    wchar_t pixels[24]{};
+    swprintf(pixels,24,L"%llu",static_cast<unsigned long long>(info.pixels));
+    WritePrivateProfileStringW(L"capabilities",L"pixels",pixels,file.c_str());
+    WriteIntSetting(file.c_str(),L"mixedDpi",info.mixedDpi?1:0);
+    WriteIntSetting(file.c_str(),L"recommended",static_cast<int>(capabilities::Recommend(info)));
+    WriteIntSetting(file.c_str(),L"selected",tier);
+    WriteIntSetting(file.c_str(),L"override",explicitTier?1:0);
+}
+// 规则闸门只在整个窗口状态更新入口处生效；默认关闭时不产生任何额外进程查询。
+bool ForegroundProcessName(wchar_t* buffer,unsigned length) {
+    buffer[0]=0;
+    HWND foreground=GetForegroundWindow();
+    if(!foreground) return false;
+    DWORD pid=0; GetWindowThreadProcessId(GetAncestor(foreground,GA_ROOT),&pid);
+    if(!pid) return false;
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if(!process) return false;
+    wchar_t path[32768]{}; DWORD size=32768;
+    bool named=false;
+    if(QueryFullProcessImageNameW(process,0,path,&size)) {
+        const wchar_t* file=wcsrchr(path,L'\\'); file=file?file+1:path;
+        wcsncpy(buffer,file,length-1);
+        buffer[length-1]=0;
+        named=buffer[0]!=0;
+    }
+    CloseHandle(process);
+    return named;
+}
+bool RuleAllowsForeground() {
+    if(params.ruleMode==app_rules::Off) return true;
+    wchar_t name[128]{};
+    ForegroundProcessName(name,128);
+    return app_rules::Allows(params.ruleMode,params.rules,name);
+}
+void ApplyHotkeys() {
+    static bool registered=false;
+    if(registered) { UnregisterHotKey(controller,1); registered=false; }
+    if(!controller||params.hotkeyPause.empty()) return;
+    hotkey_config::Hotkey parsed;
+    if(hotkey_config::Parse(params.hotkeyPause.c_str(),parsed)
+        &&RegisterHotKey(controller,1,parsed.modifiers,parsed.key)) { registered=true; return; }
+    Status((std::wstring(L"热键注册失败：")+params.hotkeyPause+L"，可能已被其他程序占用").c_str());
+}
 void Load() {
-    params.opacity=ReadNumber(L"opacity",.68,0,1); params.radius=ReadNumber(L"radius",.48,.05,1.5);
+    params.opacity=ReadNumber(L"opacity",.68,0,1);
+    params.radius=ReadNumber(L"radius",.48,.05,1.5);
     params.feather=ReadNumber(L"feather",.65,.05,1.5); params.shape=ReadNumber(L"shape",1,.3,2.5);
     params.cx=ReadNumber(L"centerX",.5,0,1); params.cy=ReadNumber(L"centerY",.5,0,1);
-    params.tint=(int)ReadNumber(L"tint",0,0,2); params.primary=ReadNumber(L"primaryOnly",0,0,1)==1;
+    params.tint=(int)ReadNumber(L"tint",0,0,2);
+    params.curve=(int)ReadNumber(L"vignetteCurve",vignette_curve::SmoothStep,0,vignette_curve::Count-1);
+    wchar_t color[16]{};
+    GetPrivateProfileStringW(L"vignette",L"tintColor",L"",color,16,configFile.c_str());
+    params.customTint=ParseHexColor(color,params.customR,params.customG,params.customB);
+    params.primary=ReadNumber(L"primaryOnly",0,0,1)==1;
     params.darkenIcons=ReadNumber(L"darkenIcons",0,0,1)==1;
     params.focusOnly=ReadNumber(L"focusOnly",0,0,1)==1;
     auto vignetteSpeed=static_cast<focus_animation::Speed>(static_cast<int>(ReadNumber(L"vignetteSpeed",static_cast<int>(focus_animation::Speed::Balanced),0,2)));
@@ -235,8 +374,34 @@ void Load() {
     params.blurEnabled=ReadNumber(L"blurEnabled",0,0,1)==1;
     const bool legacyFreeze=ReadNumber(L"blurFreezeAfterFade",0,0,1)==1;
     const double legacyMode=ReadNumber(L"blurMode",legacyFreeze?2:-1,0,2);
-    params.blurRenderRate=blur_snapshot::ResolveRenderRate(
-        ReadNumber(L"blurRenderRate",-2,-HUGE_VAL,HUGE_VAL),legacyMode);
+    // performanceTier=-1 自动，0..2 显式；非法或越界值一律回落自动，不得钳成显式档。
+    const double tierRaw=ReadNumber(L"performanceTier",-1,-HUGE_VAL,HUGE_VAL);
+    params.tier=tierRaw==static_cast<double>(static_cast<int>(tierRaw))
+        &&capabilities::IsExplicitTier(static_cast<int>(tierRaw))?static_cast<int>(tierRaw):-1;
+    params.tierExplicit=capabilities::IsExplicitTier(params.tier);
+    params.capabilitiesInfo=DetectCapabilities();
+    const capabilities::Tier selected=params.tierExplicit
+        ?static_cast<capabilities::Tier>(params.tier):capabilities::Recommend(params.capabilitiesInfo);
+    wchar_t rateProbe[8]{};
+    GetPrivateProfileStringW(L"vignette",L"blurRenderRate",L"",rateProbe,8,configFile.c_str());
+    // 显式写的 blurRenderRate 永远赢；缺省时按档位取默认，未识别档位回落引擎默认。
+    params.blurRenderRate=rateProbe[0]
+        ?blur_snapshot::ResolveRenderRate(ReadNumber(L"blurRenderRate",-2,-HUGE_VAL,HUGE_VAL),legacyMode)
+        :static_cast<blur_snapshot::RenderRate>(capabilities::TierRate(selected));
+    WriteCapabilitiesFile(params.capabilitiesInfo,
+        params.tierExplicit?params.tier:static_cast<int>(selected),params.tierExplicit);
+    // 按应用规则与热键：语义见 app_rules.h；非法档位值一律回落关闭，不得钳成显式档。
+    const double ruleRaw=ReadNumber(L"ruleMode",0,-HUGE_VAL,HUGE_VAL);
+    params.ruleMode=ruleRaw==static_cast<double>(static_cast<int>(ruleRaw))
+        &&static_cast<int>(ruleRaw)>=0&&static_cast<int>(ruleRaw)<app_rules::ModeCount
+        ?static_cast<int>(ruleRaw):0;
+    wchar_t apps[1024]{};
+    GetPrivateProfileStringW(L"vignette",L"ruleApps",L"",apps,1024,configFile.c_str());
+    app_rules::ParseList(apps,params.rules);
+    wchar_t hotkey[64]{};
+    GetPrivateProfileStringW(L"vignette",L"hotkeyPause",L"",hotkey,64,configFile.c_str());
+    params.hotkeyPause=hotkey;
+    ApplyHotkeys();
     params.blurRadius=ReadNumber(L"blurRadius",12,0,48);
     params.saturationEnabled=ReadNumber(L"saturationEnabled",0,0,1)==1;
     params.saturation=ReadNumber(L"saturation",40,0,100);
@@ -961,6 +1126,8 @@ bool PositionColorSurfaces() {
                 }
             if(!PlaceDesktopPopup(s.composition.hwnd,s.rect,visible,above)) return false;
             if(frozenBelow&&!PlaceDesktopPopup(frozenBelow,s.rect,true,s.composition.hwnd)) return false;
+        } else if(s.layer.background) {
+            if(!wallpaper_layer::PlaceBackground(s.composition.hwnd,s.layer,s.rect,visible)) return false;
         } else if(!wallpaper_layer::Place(s.composition.hwnd,s.layer,s.rect,visible)) return false;
     }
     return true;
@@ -974,7 +1141,10 @@ void AdvanceColorAnimation() {
     if(!PositionColorSurfaces()) ClearColor();
 }
 void SetColorVisibility(bool visible) {
-    visible=visible&&params.saturationEnabled&&!paused&&wallpaperProcess;
+    const bool anchored=wallpaperProcess!=nullptr
+        ||std::any_of(colorSurfaces.begin(),colorSurfaces.end(),
+            [](const auto& s){return s.layer.background;});
+    visible=visible&&params.saturationEnabled&&!paused&&anchored;
     if(colorSurfaces.empty()||visible==colorTransition.Target()) return;
     if(std::any_of(colorSurfaces.begin(),colorSurfaces.end(),[](const auto& s){return !s.includeIcons;})&&
         !ThawBlur()) FailBlur();
@@ -1020,9 +1190,12 @@ std::vector<ColorSurface> PlanColorSurfaces(const std::vector<Surface>& monitors
     for(const auto& monitor:monitors) for(const auto& layer:layers) {
         RECT rect{};
         if(!IntersectRect(&rect,&layer.bounds,&monitor.rect)) continue;
-        ColorSurface s;s.layer=layer;s.includeIcons=params.darkenIcons;
+        ColorSurface s;s.layer=layer;
+        // 背景宿主采样的区域在图标视图之下，永远不包含图标；只有 darkenIcons
+        // 且锚定 WE 壁纸分支时才使用覆盖整个桌面的 popup。
+        s.includeIcons=params.darkenIcons&&!layer.background;
         s.rect=s.includeIcons?monitor.rect:rect;desired.push_back(std::move(s));
-        if(params.darkenIcons) break; // One full-desktop filter per monitor, never double-desaturate.
+        if(params.darkenIcons&&!layer.background) break; // One full-desktop filter per monitor, never double-desaturate.
     }
     return desired;
 }
@@ -1044,8 +1217,13 @@ HRESULT CreateColorSurface(ColorSurface& s) {
 bool RefreshColorLayers() {
     colorLastResult=S_OK;
     if(!params.saturationEnabled||paused) { ClearColor(); return true; }
+    // 优先锚定 WE 壁纸分支；没有 WE 时回退到 Explorer 的纯壁纸 WorkerW 宿主。
     auto desired=PlanColorSurfaces(surfaces,wallpaper_layer::Find());
-    bool same=!desired.empty()&&desired.size()==colorSurfaces.size()&&wallpaperProcess&&WaitForSingleObject(wallpaperProcess,0)==WAIT_TIMEOUT;
+    if(desired.empty()) desired=PlanColorSurfaces(surfaces,wallpaper_layer::FindBackground());
+    const bool background=!desired.empty()&&desired.front().layer.background;
+    bool same=!desired.empty()&&desired.size()==colorSurfaces.size()
+        &&(background?IsWindow(desired.front().layer.host)
+                     :wallpaperProcess&&WaitForSingleObject(wallpaperProcess,0)==WAIT_TIMEOUT);
     if(same) for(size_t i=0;i<desired.size();i++) {
         auto& a=desired[i];auto& b=colorSurfaces[i];
         if(a.includeIcons!=b.includeIcons||a.layer.wallpaper!=b.layer.wallpaper||a.layer.host!=b.layer.host||a.layer.pid!=b.layer.pid||!EqualRect(&a.rect,&b.rect)||!IsWindow(b.composition.hwnd)) { same=false;break; }
@@ -1057,8 +1235,13 @@ bool RefreshColorLayers() {
     ClearColor();
     if(desired.empty()) return true; // Waiting for a supported WE desktop.
     if(!desktop_blur::TransparencyAllowed()) { colorLastResult=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);return false; }
-    wallpaperProcess=wallpaper_layer::OpenEngine(desired.front().layer.pid);
-    if(!wallpaperProcess) return true;
+    if(background) {
+        // 背景路径锚定 Explorer 宿主，无引擎进程句柄可等；宿主变化由刷新检查发现。
+        if(wallpaperProcess) { CloseHandle(wallpaperProcess); wallpaperProcess=nullptr; }
+    } else {
+        wallpaperProcess=wallpaper_layer::OpenEngine(desired.front().layer.pid);
+        if(!wallpaperProcess) return true;
+    }
     if(!blurEngine) blurEngine=std::make_unique<desktop_blur::Engine>();
     for(auto& s:desired) {
         // Unchecked: wallpaper-only child, preserving original icon colors.
@@ -1259,6 +1442,13 @@ void UpdateWindowState() {
     TraceWindowState("windows");
     if(paused) return;
     if(!params.focusOnly&&!params.blurEnabled&&!params.saturationEnabled) return;
+    // 规则闸门：命中黑名单或未命中白名单时，所有效果回到隐藏目标。
+    if(!RuleAllowsForeground()) {
+        if(params.focusOnly) SetVisibility(false);
+        SetBlurVisibility(false);
+        SetColorVisibility(false);
+        return;
+    }
     const auto state=ReadWindowState(GetForegroundWindow());
     bool hasWindows=state.hasWindows;
     ForegroundKind kind=state.kind;
@@ -1278,7 +1468,8 @@ void QueueOnce(UINT message,bool& pending) {
 void ResumeVignetteAfterIconCapture() {
     if(!waitingForInitialIconMask) return;
     waitingForInitialIconMask=false;
-    SetVisibility(params.opacity>0&&(!params.focusOnly||HasApplicationWindow()),params.focusOnly);
+    SetVisibility(params.opacity>0&&(!params.focusOnly||HasApplicationWindow())
+        &&RuleAllowsForeground(),params.focusOnly);
 }
 void ApplyCapturedIcons() {
     if(!readyIconCapture||animationTimerArmed) return;
@@ -1320,6 +1511,38 @@ void FinishIconCapture() {
     iconCaptureDeadline=0;
     if(iconsDirty&&!paused&&!params.darkenIcons&&controller) SetTimer(controller,5,350,nullptr);
 }
+// 增量重载判定：结构类字段（哪些表面存在、以什么节奏采样）变化必须走完整
+// Rebuild；其余全部是像素级参数，增量路径重画位图即可。
+constexpr bool CanIncrementalReload(const Params& before,const Params& after) {
+    if(before.focusOnly!=after.focusOnly) return false;
+    if(before.darkenIcons!=after.darkenIcons) return false;
+    if(before.blurEnabled!=after.blurEnabled) return false;
+    if(before.saturationEnabled!=after.saturationEnabled) return false;
+    if(before.blurRenderRate!=after.blurRenderRate) return false;
+    return true;
+}
+bool IncrementalReload(const Params& before) {
+    if(paused||!CanIncrementalReload(before,params)||surfaces.empty()) return false;
+    const BYTE alpha=transition.Target()?255:0;
+    for(auto& s:surfaces) if(!Render(s,alpha)) return false;
+    if(before.blurRadius!=params.blurRadius) {
+        if(!RefreshBlurLayers()) return false;
+        StartBlurSnapshot();
+    }
+    if(before.saturation!=params.saturation) {
+        if(!RefreshColorLayers()) return false;
+    }
+    TraceWindowState("reload-incremental");
+    // Status 同时确认 applied 事件：设置界面等待此信号判定应用完成。
+    Status(L"参数已增量应用 · 桌面表面未重建");
+    return true;
+}
+bool Rebuild();   // 完整重建：见下方定义；增量失败时的唯一回退路径。
+void ReloadAndApply() {
+    const Params before=params;
+    Load();
+    if(!IncrementalReload(before)) Rebuild();
+}
 bool Rebuild() {
     CancelIconCapture();
     Clear(); transition.Reset(false);
@@ -1347,7 +1570,8 @@ bool Rebuild() {
     // Prewarm at apply/startup even when the desktop currently has focus. A
     // later fully-hidden -> app transition has exactly the same path as a reversal.
     if(params.opacity>0) for(auto& s:surfaces) if(!Render(s,0)) { FailTransition(); return false; }
-    bool visible=!waitingForInitialIconMask&&params.opacity>0&&(!params.focusOnly||HasApplicationWindow());
+    bool visible=!waitingForInitialIconMask&&params.opacity>0&&(!params.focusOnly||HasApplicationWindow())
+        &&RuleAllowsForeground();
     TraceWindowState("rebuild");
     SetVisibility(visible,params.focusOnly);
     if(!transition.Target()&&visible) return false;
@@ -1368,6 +1592,7 @@ bool Rebuild() {
     }
     if(params.saturationEnabled) {
         if(!RefreshColorLayers()) message+=L" · 降饱和度不可用，其他效果保留";
+        else if(params.saturationEnabled&&colorSurfaces.empty()) message+=L" · 未找到可采样的壁纸宿主，降饱和度暂不可用";
         else if(colorSurfaces.empty()) message+=L" · 降饱和度待命（等待 Wallpaper Engine 壁纸）";
         else { wchar_t text[96];swprintf(text,96,L" · 饱和度 %.0f%%（%ls）",params.saturation,params.darkenIcons?L"壁纸与图标":L"仅壁纸");message+=text; }
         UpdateWindowState();
@@ -1399,7 +1624,7 @@ void Menu() {
     POINT p; GetCursorPos(&p); SetForegroundWindow(controller);
     UINT command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,controller,nullptr); DestroyMenu(menu);
     if(command==SettingsId) OpenSettings();
-    if(command==ReloadId) { Load(); Rebuild(); }
+    if(command==ReloadId) { ReloadAndApply(); }
     if(command==PauseId) { paused=!paused; Rebuild(); }
     if(command==ExitId) PostQuitMessage(0);
     PostMessageW(controller,WM_NULL,0,0);
@@ -1622,6 +1847,10 @@ LRESULT CALLBACK ControllerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(!PositionBlurSurfaces()) FailBlur(false);
         }
         return 0;
+    case WM_HOTKEY:
+        // 与托盘暂停同一语义：复用 Rebuild 的暂停/恢复路径，不新增状态。
+        if(wp==1) { paused=!paused; Rebuild(); }
+        return 0;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION: if(wp) PostQuitMessage(0); return 0;
     case WM_CLOSE: PostQuitMessage(0); return 0;
@@ -1707,7 +1936,7 @@ bool DispatchWork(DWORD timeout=INFINITE) {
     }
     DWORD wait=MsgWaitForMultipleObjectsEx(count,events,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     if(wait==WAIT_OBJECT_0||wait==WAIT_FAILED) return false;
-    if(wait==WAIT_OBJECT_0+1) { paused=false; Load(); Rebuild(); }
+    if(wait==WAIT_OBJECT_0+1) { paused=false; ReloadAndApply(); }
     if(darkIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+darkIndex) AdvanceAnimation();
     if(blurIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+blurIndex) FinishBlurAnimation();
     if(previewIndex!=MAXDWORD&&wait==WAIT_OBJECT_0+previewIndex) EndBlurRadiusPreview();
@@ -1803,6 +2032,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int) {
     // A stalled Explorer may still be painting. Quit without joining the worker.
     if(iconCaptureThread) CloseHandle(iconCaptureThread);
     Clear(); ReleaseIconMaskShare(); blurEngine.reset(); trayIcon.Reset();
+    UnregisterHotKey(controller,1);
     if(blurSnapshotThread) CloseHandle(blurSnapshotThread);
     DestroyWindow(controller); CloseHandle(stopEvent); CloseHandle(reloadEvent); CloseHandle(appliedEvent); CloseHandle(mutex); return 0;
 }

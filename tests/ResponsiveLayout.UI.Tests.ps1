@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$ExecutablePath,[Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type @'
 using System;using System.Runtime.InteropServices;
@@ -23,7 +24,7 @@ $app=$null
 $context=[ResponsiveLayoutNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $results=[Collections.Generic.List[object]]::new()
 try {
- $app=Start-Process -FilePath $executable -ArgumentList '--layout-test' -PassThru -WindowStyle Hidden
+ $app=Start-LocalProcess -FilePath $executable -ArgumentList '--layout-test'
  $until=[DateTime]::UtcNow.AddSeconds(15)
  do {
   $app.Refresh()

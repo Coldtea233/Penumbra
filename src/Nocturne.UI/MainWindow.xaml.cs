@@ -38,11 +38,8 @@ public sealed partial class MainWindow : Window
     private bool installingUpdate;
     private UpdateResult? availableUpdate;
     private readonly CancellationTokenSource updateCancellation = new();
-    private WriteableBitmap? previewBitmap;
-    private byte[]? previewPixels;
-    private byte[]? colorPreview;
-    private double colorPreviewSaturation = -1;
-    private bool colorPreviewDarkenIcons;
+    private IntPtr windowHandle;
+    private readonly PreviewComposer previewComposer;
     private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "Nocturne.Renderer.exe");
     public string ApplicationName => AppDistribution.ApplicationName;
     public string DisplayVersion => "v" + UpdateChecker.DisplayVersion(typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion);
@@ -59,10 +56,12 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(TitleAppIcon, ApplicationName + " 图标");
         StartupToggle.IsEnabled = false;
         StartupCheck.Stage("MainWindow XAML connected");
+        previewComposer = new PreviewComposer(PreviewCanvas);
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        windowHandle = hwnd;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         windowSizing = new WindowSizing(hwnd, 480, 320);
         wallpaperStatusTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -156,6 +155,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateBlurControls();
         UpdateSaturationControls();
+        if (!StartupCheck.Isolated && Settings.Load().FirstRun) _ = ShowWelcomeWizardAsync();
         StartupCheck.Stage("MainWindow constructor completed");
     }
     internal bool CloseForReplacement()
@@ -177,6 +177,12 @@ public sealed partial class MainWindow : Window
         DarkenIconsCheckBox.IsChecked = s.DarkenIcons;
         FocusOnlyCheckBox.IsChecked = s.FocusOnly;
         AnimationSpeedSlider.Value = (int)s.VignetteSpeed;
+        CurveCombo.SelectedIndex = (int)s.Curve;
+        TierCombo.SelectedIndex = (int)s.Tier + 1;
+        RuleModeCombo.SelectedIndex = (int)s.RuleMode;
+        RuleAppsBox.Text = s.RuleApps;
+        HotkeyBox.Text = s.HotkeyPause;
+        TintColorBox.Text = s.TintColor ?? string.Empty;
         animationDurations = s.AnimationDurations;
         BlurEnabledCheckBox.IsOn = s.BlurEnabled;
         BlurRadiusSlider.Value = s.BlurRadius;
@@ -201,11 +207,61 @@ public sealed partial class MainWindow : Window
             BlurRadiusSlider.Value,
             OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && SaturationEnabledCheckBox.IsOn,
             SaturationSlider.Value,
-            (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value)
+            (VignetteAnimationSpeed)(int)AnimationSpeedSlider.Value,
+            (VignetteCurve)Math.Clamp(CurveCombo.SelectedIndex, 0, 4), NormalizedTint(),
+            (PerformanceTier)Math.Clamp(TierCombo.SelectedIndex - 1, -1, 2),
+            (AppRuleMode)Math.Clamp(RuleModeCombo.SelectedIndex, 0, 2),
+            Settings.NormalizeApps(RuleAppsBox.Text), HotkeyBox.Text.Trim())
         {
             AnimationDurations = animationDurations,
             BlurRenderRate = SelectedBlurRate
         };
+    }
+    private string? NormalizedTint()
+    {
+        string text = TintColorBox.Text.Trim();
+        if (text.Length == 0) return null;
+        if (text[0] == '#') text = text[1..];
+        if (text.Length != 6 || !text.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("自定义色调必须是 #RRGGBB 六位十六进制。");
+        return "#" + text.ToUpperInvariant();
+    }
+    private void TintColor_Changed(object sender, Microsoft.UI.Xaml.Controls.TextChangedEventArgs e) => SchedulePreviewRender();
+    private async void ExportPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            string name = PresetNameBox.Text.Trim();
+            if (name.Length == 0) name = "Penumbra 预设";
+            var picker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+            picker.SuggestedFileName = name;
+            picker.FileTypeChoices.Add("tie:data 预设", new List<string> { ".td" });
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+            await Windows.Storage.FileIO.WriteTextAsync(file, PresetData.Export(ReadControls(), name));
+            StatusText.Text = "已导出预设：" + file.Name;
+        }
+        catch (Exception ex) { StatusText.Text = "导出预设失败：" + ex.Message; }
+    }
+    private async void ImportPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+            picker.FileTypeFilter.Add(".td");
+            picker.FileTypeFilter.Add(".data.tie");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            var (settings, name) = PresetData.Import(await Windows.Storage.FileIO.ReadTextAsync(file));
+            LoadControls(settings);
+            PresetNameBox.Text = name;
+            StatusText.Text = "已载入预设：" + name + "，点击“应用到桌面”保存";
+        }
+        catch (Exception ex) { StatusText.Text = "导入预设失败：" + ex.Message; }
     }
     private async void AnimationTest_Click(object sender, RoutedEventArgs e)
     {
@@ -234,10 +290,11 @@ public sealed partial class MainWindow : Window
         try
         {
             SaturationBox.Value = SaturationSlider.Value;
-            bool available = wallpaperRunning && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+            // Windows 11 即可用：渲染器优先锚定 Wallpaper Engine 壁纸分支，
+            // 没有 WE 时直接采样 Explorer 的纯壁纸 WorkerW，图标不受影响。
+            bool available = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
             SaturationEnabledCheckBox.IsEnabled = SaturationSlider.IsEnabled = SaturationBox.IsEnabled = available;
-            SaturationAvailabilityText.Text = !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
-                ? "此功能需要 Windows 11" : available ? "" : "运行 Wallpaper Engine 后可启用";
+            SaturationAvailabilityText.Text = available ? "" : "此功能需要 Windows 11";
             SaturationAvailabilityText.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
         }
         finally { updatingSaturationControls = false; }
@@ -245,7 +302,7 @@ public sealed partial class MainWindow : Window
     private void SaturationOption_Changed(object sender, RoutedEventArgs e)
     {
         if (!ready) return;
-        colorPreview = null;
+        previewComposer.InvalidateColor();
         ScheduleDesktopSaturationPreview();
         SchedulePreviewRender();
     }
@@ -253,7 +310,7 @@ public sealed partial class MainWindow : Window
     {
         if (!ready || updatingSaturationControls) return;
         UpdateSaturationControls();
-        colorPreview = null;
+        previewComposer.InvalidateColor();
         ScheduleDesktopSaturationPreview();
         SchedulePreviewRender();
     }
@@ -264,7 +321,7 @@ public sealed partial class MainWindow : Window
         try { SaturationSlider.Value = Math.Clamp(Math.Round(e.NewValue), 0, 100); }
         finally { updatingSaturationControls = false; }
         UpdateSaturationControls();
-        colorPreview = null;
+        previewComposer.InvalidateColor();
         ScheduleDesktopSaturationPreview();
         SchedulePreviewRender();
     }
@@ -420,7 +477,7 @@ public sealed partial class MainWindow : Window
     {
         CancelDesktopBlurRadiusPreview();
         CancelDesktopSaturationPreview();
-        colorPreview = null;
+        previewComposer.InvalidateColor();
         LoadControls(new Settings());
         StatusText.Text = "已恢复默认参数";
     }
@@ -531,32 +588,8 @@ public sealed partial class MainWindow : Window
     {
         if (snapshot is null) return;
         int w = snapshot.Width, h = snapshot.Height;
-        if (previewBitmap is null || previewPixels is null || previewPixels.Length != w * h * 4)
-        {
-            previewBitmap = new WriteableBitmap(w, h);
-            previewPixels = new byte[w * h * 4];
-            PreviewCanvas.Background = new ImageBrush { ImageSource = previewBitmap, Stretch = Stretch.Uniform };
-        }
-        var pixels = previewPixels;
-        byte[] source = snapshot.Pixels;
-        if (s.SaturationEnabled && wallpaperRunning)
-        {
-            if (colorPreview is null || colorPreviewSaturation != s.Saturation || colorPreviewDarkenIcons != s.DarkenIcons)
-            {
-                colorPreview = PreviewColor.Apply(source, snapshot.Icons, s.Saturation, s.DarkenIcons);
-                colorPreviewSaturation = s.Saturation;
-                colorPreviewDarkenIcons = s.DarkenIcons;
-            }
-            source = colorPreview;
-        }
         double sigma = s.BlurEnabled ? BlurParameters.PreviewSigma(s.BlurRadius, w, GetSystemMetrics(0)) : 0;
-        pixels = PreviewEffects.Draw(source, snapshot.Icons, w, h, s, sigma, pixels);
-        using (var stream = previewBitmap.PixelBuffer.AsStream())
-        {
-            stream.Position = 0;
-            stream.Write(pixels);
-        }
-        previewBitmap.Invalidate();
+        previewComposer.Draw(snapshot, s, sigma);
     }
     private async void CapturePreview_Click(object sender, RoutedEventArgs e)
     {
@@ -724,13 +757,62 @@ public sealed partial class MainWindow : Window
         }
         finally { ApplyResponsiveLayout(originalWide); }
     }
+    private static string ChangeSummary(Settings settings)
+    {
+        var changes = SettingsDiff.Describe(settings);
+        return changes.Count == 0 ? "与默认参数一致"
+            : $"相对默认改动 {changes.Count} 项：" + string.Join("；", changes);
+    }
+    private async Task ShowWelcomeWizardAsync()
+    {
+        // 首启向导：ContentDialog 浮层，不改动锚定布局测试的可视树。
+        try
+        {
+            var survey = await Task.Run(CapabilityAdvisor.Detect);
+            if (windowClosed) return;
+            var recommended = CapabilityAdvisor.Recommend(survey);
+            var reasons = CapabilityAdvisor.Reasons(survey);
+            var list = string.Join("\n", reasons.Select(reason => "· " + reason));
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "欢迎来到 Penumbra",
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 320,
+                    Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = "按当前设备探测结果，推荐性能档：" + TierCombo.Items.OfType<ComboBoxItem>()
+                            .ElementAt((int)recommended + 1).Content + $"\n\n{list}\n\n" +
+                            "「采用推荐」将写入性能档；所有参数都可以在下方随时调整，应用前会逐项列出改动。"
+                    }
+                },
+                PrimaryButtonText = "采用推荐",
+                CloseButtonText = "稍后自行调整",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            var result = await dialog.ShowAsync();
+            if (windowClosed || result != ContentDialogResult.Primary) return;
+            TierCombo.SelectedIndex = (int)recommended + 1;
+            StatusText.Text = "已采用推荐性能档 · 点击「应用到桌面」生效";
+        }
+        catch (Exception) { /* 向导失败不打断主流程；参数区功能照常可用 */ }
+    }
     private async Task CapturePreviewCoreAsync()
     {
         _ = RefreshWallpaperStatusAsync();
         StatusText.Text = "正在刷新壁纸…";
-        var captured = await DesktopSnapshot.CaptureAsync();
+        DesktopSnapshot captured;
+        try { captured = await DesktopSnapshot.CaptureAsync(); }
+        catch (Exception ex)
+        {
+            // 从未成功过时占位符必须换成明确原因；已有旧预览则保留画面，错误由状态栏说明。
+            if (snapshot is null) PreviewEmpty.Text = "预览不可用：" + ex.Message;
+            throw;
+        }
         snapshot = captured;
-        colorPreview = null;
+        previewComposer.InvalidateColor();
         previewAspect = (double)captured.Width / captured.Height;
         ResizePreview();
         PreviewEmpty.Visibility = Visibility.Collapsed;
@@ -750,7 +832,7 @@ public sealed partial class MainWindow : Window
             if (wallpaperRunning != running)
             {
                 wallpaperRunning = running;
-                colorPreview = null;
+                previewComposer.InvalidateColor();
                 if (!running) CancelDesktopSaturationPreview();
                 SchedulePreviewRender();
             }
@@ -825,29 +907,18 @@ public sealed partial class MainWindow : Window
     }
     private void PresentUpdateResult(UpdateResult result, bool automatic)
     {
-        bool canInstall = result.State == UpdateState.Available && (result.Asset is not null || result.StoreInstallAvailable);
-        string message = canInstall ? "发现新版本" : result.Message;
-        ToolTipService.SetToolTip(CheckUpdateLink, message);
-        AutomationProperties.SetHelpText(CheckUpdateLink, message);
-        if (automatic && result.State != UpdateState.Available) return;
-        availableUpdate = result.State == UpdateState.Available ? result : null;
-        InstallUpdateButton.Visibility = canInstall ? Visibility.Visible : Visibility.Collapsed;
-        UpdateActions.Visibility = canInstall || result.ReleasePage is not null ? Visibility.Visible : Visibility.Collapsed;
-        UpdateInfoBar.Title = result.State switch
-        {
-            UpdateState.Available => result.Version is null ? "发现新版本" : "发现新版本 " + result.Version,
-            UpdateState.Current => result.Message,
-            _ => "检查更新失败"
-        };
-        UpdateInfoBar.Message = canInstall || result.State == UpdateState.Current ? string.Empty : result.Message;
-        UpdateInfoBar.Severity = result.State switch
-        {
-            UpdateState.Current => InfoBarSeverity.Success,
-            UpdateState.Failed => InfoBarSeverity.Warning,
-            _ => InfoBarSeverity.Informational
-        };
+        var notice = UpdateNoticeModel.From(result, automatic);
+        ToolTipService.SetToolTip(CheckUpdateLink, notice.LinkTooltip);
+        AutomationProperties.SetHelpText(CheckUpdateLink, notice.LinkHelp);
+        if (!notice.ShowBar) return;
+        availableUpdate = notice.CanInstall ? result : null;
+        InstallUpdateButton.Visibility = notice.CanInstall ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActions.Visibility = notice.ShowActions ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInfoBar.Title = notice.Title;
+        UpdateInfoBar.Message = notice.Message;
+        UpdateInfoBar.Severity = notice.Severity;
         UpdateReleaseLink.NavigateUri = result.ReleasePage;
-        UpdateReleaseLink.Visibility = result.ReleasePage is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateReleaseLink.Visibility = notice.ShowRelease ? Visibility.Visible : Visibility.Collapsed;
         UpdateInfoBar.Visibility = Visibility.Visible;
         UpdateInfoBar.IsOpen = true;
     }
@@ -886,11 +957,8 @@ public sealed partial class MainWindow : Window
             }), token);
             if (windowClosed) return;
             if (busy) throw new InvalidOperationException("请等待参数应用结束后重试。");
-            try { using var stop = EventWaitHandle.OpenExisting(@"Local\Nocturne.Stop.v1"); stop.Set(); }
-            catch (WaitHandleCannotBeOpenedException) { }
-            for (int attempt = 0; attempt < 50 && FindWindow("Nocturne.Controller", null) != IntPtr.Zero; attempt++)
-                await Task.Delay(100, token);
-            if (FindWindow("Nocturne.Controller", null) != IntPtr.Zero)
+            RendererClient.RequestStop();
+            if (!await RendererClient.WaitForControllerGoneAsync(token))
                 throw new InvalidOperationException("桌面效果仍在运行，请从托盘退出后重试。");
             token.ThrowIfCancellationRequested();
             using var process = Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true });
@@ -921,39 +989,33 @@ public sealed partial class MainWindow : Window
         SettingsScrollViewer.IsEnabled = false;
         try
         {
-            if (!File.Exists(RendererPath)) throw new FileNotFoundException("找不到原生渲染程序，请将完整发行包解压到同一文件夹。", RendererPath);
+            if (!RendererClient.Exists) throw new FileNotFoundException("找不到原生渲染程序，请将完整发行包解压到同一文件夹。", RendererClient.ExePath);
             var s = ReadControls();
             string? previewError = null;
             try { await CapturePreviewCoreAsync(); }
             catch (Exception ex) { previewError = ex.Message; }
             s = ReadControls();
+            s = s with { FirstRun = false };
             s.Save();
             if (StartupToggle.IsEnabled)
-                PresentStartupStatus(await AppDistribution.SetStartupAsync(StartupToggle.IsOn, RendererPath));
-            StatusText.Text = "正在启动桌面效果…";
-            await Task.Run(() =>
+                PresentStartupStatus(await AppDistribution.SetStartupAsync(StartupToggle.IsOn, RendererClient.ExePath));
+            if (RendererClient.IsControllerRunning() && await RendererClient.ReloadAsync(TimeSpan.FromSeconds(12)))
             {
-                using var current = Process.GetCurrentProcess();
-                var running = Process.GetProcessesByName("Nocturne.Renderer");
-                try
-                {
-                    try { using var stop = EventWaitHandle.OpenExisting(@"Local\Nocturne.Stop.v1"); stop.Set(); }
-                    catch (WaitHandleCannotBeOpenedException) { }
-                    foreach (var old in running)
-                        if (old.SessionId == current.SessionId && !old.WaitForExit(5000))
-                            throw new InvalidOperationException("旧后台尚未退出，请从托盘退出暗角后重试。");
-                }
-                finally { foreach (var old in running) old.Dispose(); }
-            });
-            using var applied = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Nocturne.Applied.v1");
-            applied.Reset();
-            using var process = Process.Start(new ProcessStartInfo(RendererPath) { UseShellExecute = false });
+                DrawPreview(s);
+                StatusText.Text = (RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。")
+                    + " · " + ChangeSummary(s);
+                if (previewError is not null) StatusText.Text += " · 预览未刷新";
+                return;
+            }
+            StatusText.Text = "正在启动桌面效果…";
+            await RendererClient.StopAndWaitExitAsync(updateCancellation.Token);
+            using var process = RendererClient.Launch();
             StatusText.Text = "正在生成并挂接桌面效果…";
-            bool completed = await Task.Run(() => applied.WaitOne(TimeSpan.FromSeconds(12)));
+            bool completed = await RendererClient.WaitForAppliedAsync(TimeSpan.FromSeconds(12));
             DrawPreview(s);
-            string status = Path.Combine(Settings.DirectoryPath, "status.txt");
-            string detail = completed && File.Exists(status) ? File.ReadAllText(status).Trim() : "后台未响应，请检查进程或重试。";
-            StatusText.Text = completed && File.Exists(status) ? detail : "后台未响应，请检查进程或重试。";
+            string detail = completed ? RendererClient.TryReadStatus() ?? "后台未响应，请检查进程或重试。"
+                : "后台未响应，请检查进程或重试。";
+            StatusText.Text = detail + " · " + ChangeSummary(s);
             if (previewError is not null) StatusText.Text += " · 预览未刷新";
         }
         catch (Exception ex) { StatusText.Text = "应用失败：" + ex.Message; }
@@ -968,10 +1030,9 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            using var stop = EventWaitHandle.OpenExisting(@"Local\Nocturne.Stop.v1");
-            stop.Set(); StatusText.Text = "已请求恢复桌面";
+            if (RendererClient.RequestStop()) StatusText.Text = "已请求恢复桌面";
+            else StatusText.Text = "后台未运行";
         }
-        catch (WaitHandleCannotBeOpenedException) { StatusText.Text = "后台未运行"; }
         catch (Exception ex) { StatusText.Text = "关闭失败：" + ex.Message; }
     }
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);

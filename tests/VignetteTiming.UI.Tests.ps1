@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$ExecutablePath)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $exe = (Resolve-Path -LiteralPath $ExecutablePath).Path
 $config = Join-Path $env:LOCALAPPDATA 'Nocturne\settings.ini'
@@ -7,7 +8,7 @@ $log = Join-Path $PSScriptRoot 'bin\VignetteTimingStartup.txt'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 function ConfigHash { if (Test-Path -LiteralPath $config) { (Get-FileHash -LiteralPath $config).Hash } }
 $hash = ConfigHash
-$app = Start-Process -FilePath $exe -ArgumentList '--layout-test', ('"--startup-log='+$log+'"') -PassThru -WindowStyle Hidden
+$app = Start-LocalProcess -FilePath $exe -ArgumentList '--layout-test', ('"--startup-log='+$log+'"')
 try {
     for ($attempt=0; $attempt -lt 60; $attempt++) {
         $app.Refresh()

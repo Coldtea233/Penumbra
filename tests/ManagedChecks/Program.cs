@@ -200,5 +200,92 @@ PreviewBlur.Apply(fullPreview, 640, 360, BlurParameters.PreviewSigma(24, 640, 28
 var previewClock = System.Diagnostics.Stopwatch.StartNew();
 for (int i = 0; i < 5; i++) PreviewBlur.Apply(fullPreview, 640, 360, BlurParameters.PreviewSigma(i * 12, 640, 2880));
 Console.WriteLine($"{{\"PreviewOnly640x360MeanMs\":{previewClock.Elapsed.TotalMilliseconds / 5:F3},\"DesktopDoesNotCallPreviewFilter\":true}}");
+var styled = defaults with { Curve = VignetteCurve.Gaussian, TintColor = "#0E1628" };
+Check(Settings.Parse(styled.Serialize().Split('\n')) == styled, "curve and custom tint round-trip");
+var styledParsed = Settings.Parse(["vignetteCurve=3", "tintColor=#0e1628"]);
+Check(styledParsed.Curve == VignetteCurve.Gaussian && styledParsed.TintColor == "#0E1628", "lowercase tint color normalizes");
+Check(Settings.Parse(["tintColor=zzzzzz"]).TintColor is null, "invalid tint color falls back to preset");
+Check(PreviewEffects.ParseTint("#0E1628", 0) == (14, 22, 40), "custom tint parsed as RGB");
+Check(PreviewEffects.ParseTint(null, 1) == (14, 22, 40), "legacy preset tint retained");
+double[,] curveGolden = { { .25, .5, .75 }, { .146446609, .5, .853553391 },
+    { .17992902, .555279169, .857722067 }, { .058525994, .182425524, .444720831 } };
+for (int curve = 1; curve <= 4; curve++)
+    for (int sample = 0; sample < 3; sample++)
+        Check(Math.Abs(PreviewEffects.Factor((VignetteCurve)curve, .25 * (sample + 1)) - curveGolden[curve - 1, sample]) < 1e-8,
+            $"curve {curve} golden sample {sample} matches native");
+var curvedPreview = PreviewEffects.Draw(desktopImage, desktopIcons, 64, 48, styled, 0, new byte[desktopImage.Length]);
+Check(!curvedPreview.SequenceEqual(protectedSharp), "selecting a curve changes preview pixels");
+string presetText = PresetData.Export(styled, "测试\"预设\n");
+var (presetSettings, presetName) = PresetData.Import(presetText);
+Check(presetSettings == styled && presetName == "测试\"预设\n", "td preset round-trips settings, name and escapes");
+Check(presetText.StartsWith(PresetData.Header) && presetText.Contains("\"vignetteCurve\": 3,"), "td preset follows specification syntax");
+bool rejectsEqualsSyntax = false;
+try { PresetData.Import("[curve = 3]"); } catch (FormatException) { rejectsEqualsSyntax = true; }
+Check(rejectsEqualsSyntax, "td preset rejects non-spec equals syntax");
+bool rejectsWrongKind = false;
+try { PresetData.Import("[ \"kind\": \"other\", \"opacity\": 0.5 ]"); } catch (FormatException) { rejectsWrongKind = true; }
+Check(rejectsWrongKind, "td preset rejects foreign documents");
+var tiered = defaults with { Tier = PerformanceTier.Quality };
+Check(Settings.Parse(tiered.Serialize().Split('\n')) == tiered, "performance tier round-trips");
+Check(Settings.Parse(["performanceTier=2"]).Tier == PerformanceTier.Quality, "explicit tier parses");
+Check(Settings.Parse(["performanceTier=-1"]).Tier == PerformanceTier.Auto, "auto tier parses");
+Check(Settings.Parse(["performanceTier=7"]).Tier == PerformanceTier.Auto, "unknown tier falls back to auto");
+Check(Settings.Parse(["performanceTier=1.5"]).Tier == PerformanceTier.Auto, "fractional tier falls back to auto");
+var ruled = defaults with { RuleMode = AppRuleMode.Blacklist, RuleApps = "code;notepad;wechat", HotkeyPause = "Ctrl+Alt+P" };
+var ruledParsed = Settings.Parse(ruled.Serialize().Split('\n'));
+Check(ruledParsed == ruled, "app rules and hotkey round-trip");
+Check(Settings.Parse(["ruleApps=Code.EXE; notepad ,,WeChat"]).RuleApps == "code;notepad;wechat", "raw rule text parses normalized");
+Check(ruled.Serialize().Contains("ruleApps=code;notepad;wechat"), "rule apps serialize normalized");
+Check(Settings.Parse(["ruleMode=9"]).RuleMode == AppRuleMode.Off, "unknown rule mode falls back to off");
+Check(Settings.Parse(["ruleApps=,,;"]).RuleApps == "", "empty rule list normalizes to empty");
+// 配置单一来源契约（C# 侧）：黄金夹具必须与 Serialize() 逐字节一致（仅换行归一化）。
+// 夹具漂移时用 `dotnet run --project ManagedChecks -c Release -- regenerate-contract` 再生，
+// 然后同步更新 SettingsContractTests.cpp 的原生期望值。
+var contract = defaults with
+{
+    Opacity = .37, Radius = .52, Feather = .70, Shape = 1.4, CenterX = .42, CenterY = .58,
+    Tint = 1, PrimaryOnly = true, DarkenIcons = true, BlurEnabled = true, BlurRadius = 18.5,
+    SaturationEnabled = true, Saturation = 55, VignetteSpeed = VignetteAnimationSpeed.Elegant,
+    Curve = VignetteCurve.Gaussian, TintColor = "#1A2B3C", Tier = PerformanceTier.Quality,
+    RuleMode = AppRuleMode.Whitelist, RuleApps = "code;notepad;wechat", HotkeyPause = "Ctrl+Alt+P",
+    BlurRenderRate = DesktopBlurRate.Hz60, AnimationDurations = new(480, 760, 1140)
+};
+string fixturePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "fixtures", "settings-contract.ini"));
+string serialized = contract.Serialize();
+if (args.Contains("regenerate-contract"))
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(fixturePath)!);
+    File.WriteAllText(fixturePath, serialized, new System.Text.UTF8Encoding(false));
+    Console.WriteLine("{\"SettingsContractFixture\":\"regenerated\"}");
+}
+Check(File.ReadAllText(fixturePath).Replace("\r", "") == serialized, "settings contract fixture matches C# serialization");
+// 首启推荐档：与原生 capabilities::Recommend 逐项镜像（CapabilityTests.cpp 锁原生侧）。
+Check(CapabilityAdvisor.Recommend(new(false, false, 1, 60, 4000000, false)) == PerformanceTier.Quiet, "no composition recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, false, 1, 60, 4000000, false)) == PerformanceTier.Quiet, "transparency off recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 3, 60, 4000000, false)) == PerformanceTier.Quiet, "three monitors recommend quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 24, 4000000, false)) == PerformanceTier.Quiet, "low refresh recommends quiet");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 4000000, false)) == PerformanceTier.Quality, "single small screen recommends quality");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 120, 3000000, false)) == PerformanceTier.Quality, "high refresh small screen recommends quality");
+Check(CapabilityAdvisor.Recommend(new(true, true, 2, 60, 4000000, false)) == PerformanceTier.Balanced, "two monitors recommend balanced");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 8000000, false)) == PerformanceTier.Balanced, "large screen recommends balanced");
+Check(CapabilityAdvisor.Recommend(new(true, true, 1, 60, 4000000, true)) == PerformanceTier.Balanced, "mixed dpi recommends balanced");
+Check(CapabilityAdvisor.Reasons(new(true, true, 1, 60, 4000000, false)).Count == 1, "quality tier states its reason");
+Check(CapabilityAdvisor.Reasons(new(false, false, 3, 24, 4000000, false)).Count == 1, "quiet tier states its reason");
+// 修改向导：默认参数零偏差；全部偏差逐项列出，一项都不能少。
+Check(SettingsDiff.Describe(new Settings()).Count == 0, "defaults produce no change lines");
+var everything = new Settings
+{
+    Opacity = .5, Radius = .4, Feather = .8, Shape = 1.2, CenterX = .4, CenterY = .6,
+    Tint = 1, PrimaryOnly = true, DarkenIcons = true, FocusOnly = true,
+    BlurEnabled = true, BlurRadius = 20, SaturationEnabled = true, Saturation = 60,
+    VignetteSpeed = VignetteAnimationSpeed.Elegant, Curve = VignetteCurve.Cosine,
+    TintColor = "#112233", Tier = PerformanceTier.Quiet,
+    RuleMode = AppRuleMode.Whitelist, RuleApps = "code", HotkeyPause = "Ctrl+Alt+P",
+    BlurRenderRate = DesktopBlurRate.Hz60, AnimationDurations = new(400, 700, 1100)
+};
+var described = SettingsDiff.Describe(everything);
+Check(described.Count == 25, $"every deviation is listed (got {described.Count})");
+Check(described.All(line => line.Contains('→')), "each change line shows before and after");
+Check(SettingsDiff.Describe(everything with { Opacity = .68 }).Count == 24, "matching a default removes its line");
 Console.WriteLine($"{{\"ManagedChecks\":{checks},\"Failures\":{failures},\"UserSettingsWritten\":false}}");
 return failures == 0 ? 0 : 1;

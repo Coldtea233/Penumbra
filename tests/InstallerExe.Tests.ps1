@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$InstallerPath,[Parameter(Mandatory)][string]$PayloadPath,[string]$ScreenshotDirectory,[string]$ExpectedDisplayVersion='Beta 0.7')
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Start-LocalProcess.ps1')
 $exe=(Resolve-Path -LiteralPath $InstallerPath).Path
 $msi=(Resolve-Path -LiteralPath $PayloadPath).Path
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('Penumbra-exe-check-'+[Guid]::NewGuid().ToString('N'))
@@ -34,7 +35,7 @@ public static class SetupTestNative {
 '@
 $dialogHandle=[IntPtr]::Zero
 function Exit-Code([string[]]$arguments){
-    $p=Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $p=Start-LocalProcess -FilePath $exe -ArgumentList $arguments
     if(!$p.WaitForExit(15000)){throw 'Installer diagnostic did not finish.'}
     return $p.ExitCode
 }
@@ -54,7 +55,7 @@ try {
         try {Assert ((Exit-Code @('/quiet')) -eq 1618) "Active $identity must block installation."}
         finally {$mutex.Dispose()}
     }
-    $p=Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+    $p=Start-LocalProcess -FilePath $exe
     for($attempt=0;$attempt -lt 60;$attempt++){
         $dialogHandle=[SetupTestNative]::Dialog($p.Id)
         if($dialogHandle -ne [IntPtr]::Zero){break}

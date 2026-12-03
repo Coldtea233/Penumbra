@@ -13,5 +13,13 @@
     <Compile Include="../../src/Nocturne.UI/PreviewEffects.cs" Link="PreviewEffects.cs" />
     <Compile Include="../../src/Nocturne.UI/SettingsLayoutMetrics.cs" Link="SettingsLayoutMetrics.cs" />
     <Compile Include="../../src/Nocturne.UI/SettingsInstance.cs" Link="SettingsInstance.cs" />
+    <Compile Include="../../src/Nocturne.UI/PresetData.cs" Link="PresetData.cs" />
+    <Compile Include="../../src/Nocturne.UI/CapabilityAdvisor.cs" Link="CapabilityAdvisor.cs" />
+    <Compile Include="../../src/Nocturne.UI/SettingsDiff.cs" Link="SettingsDiff.cs" />
   </ItemGroup>
+  <!-- 共享渲染核心由 build.ps1 编到 tests/bin；此处带入输出目录供 P/Invoke 测试。 -->
+  <Target Name="CopyCoreLibrary" AfterTargets="Build">
+    <Copy SourceFiles="../../tests/bin/Nocturne.Core.dll" DestinationFolder="$(OutputPath)"
+          Condition="Exists('../../tests/bin/Nocturne.Core.dll')" />
+  </Target>
 </Project>

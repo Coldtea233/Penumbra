@@ -14,6 +14,20 @@ internal static class WindowCapture
 
     public static async Task<Frame> CaptureAsync(IntPtr window)
     {
+        try
+        {
+            return await CaptureCoreAsync(window);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // 系统或安全策略拒绝了捕获会话（E_ACCESSDENIED）：响亮回退并说明影响范围。
+            throw new InvalidOperationException(
+                "桌面捕获被系统拒绝（拒绝访问）：壁纸预览在此环境不可用，桌面效果不受影响。", ex);
+        }
+    }
+
+    private static async Task<Frame> CaptureCoreAsync(IntPtr window)
+    {
         if (!GraphicsCaptureSession.IsSupported())
             throw new InvalidOperationException("系统不支持后台壁纸捕获。");
         var item = CreateItem(window);
