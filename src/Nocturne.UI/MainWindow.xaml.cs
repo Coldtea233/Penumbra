@@ -803,7 +803,14 @@ public sealed partial class MainWindow : Window
     {
         _ = RefreshWallpaperStatusAsync();
         StatusText.Text = "正在刷新壁纸…";
-        var captured = await DesktopSnapshot.CaptureAsync();
+        DesktopSnapshot captured;
+        try { captured = await DesktopSnapshot.CaptureAsync(); }
+        catch (Exception ex)
+        {
+            // 从未成功过时占位符必须换成明确原因；已有旧预览则保留画面，错误由状态栏说明。
+            if (snapshot is null) PreviewEmpty.Text = "预览不可用：" + ex.Message;
+            throw;
+        }
         snapshot = captured;
         previewComposer.InvalidateColor();
         previewAspect = (double)captured.Width / captured.Height;

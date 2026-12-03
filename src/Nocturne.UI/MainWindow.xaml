@@ -22,7 +22,7 @@
             <Border x:Name="PreviewCard" HorizontalAlignment="Left" CornerRadius="{StaticResource CardCornerRadius}" BorderBrush="#30FFFFFF" BorderThickness="1" Background="#FF111111">
               <Grid Height="240" x:Name="PreviewHost">
                 <Canvas x:Name="PreviewCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-                <TextBlock x:Name="PreviewEmpty" Text="正在刷新壁纸…" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="PreviewEmpty" Text="正在刷新壁纸…" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="24,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </Grid>
             </Border>
           </Grid>
